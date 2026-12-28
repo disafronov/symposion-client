@@ -1,68 +1,72 @@
 # symposion-client
 
-Mobile-first web client for Symposion tables and the permanent, free
-rock-paper-scissors reference game.
+Mobile-first **Godot Web** client for Symposion tables and the permanent, free
+rock-paper-scissors reference scenario.
 
-The client authenticates through Telegram, lets a user create a table, invite
-people by link or QR code, join a table, select rock-paper-scissors, join as a
-player, submit a choice, view the server-authorized result, reconnect and play
-again at the same table. The organizer plays under the same game rules as
-everyone else.
+The client authenticates through an identity integration channel, lets a user
+create a table, invite people by link or QR code, join a table, select
+rock-paper-scissors, join as a player, submit a private choice, wait for the
+organizer to explicitly reveal every choice, view all revealed choices, reconnect
+and play again at the same table. The organizer plays under the same game rules
+as every other player and performs the reveal as an organizer operation.
 
 The client is deliberately thin: it renders recipient-specific state returned
-by the authoritative server and submits user intentions. It never computes
-game outcomes, derives permissions or applies RPS rules locally. Telegram
-integration is isolated from the domain protocol, and there is no payment,
-advertising, chat or dedicated TV client.
+by the authoritative server and submits user intentions. It never calculates
+winners, outcomes, permissions or RPS rules locally. The server records the
+submitted choices and has no winner/outcome calculation.
 
-## Architecture
+## Runtime and architecture
 
-- **Static web client**: TypeScript + Vite, bundled into `dist/` and served by
-  an unprivileged nginx container.
-- **Domain adapter** (`src/contract/`): consumes the published Symposion
-  `/v1` wire protocol (contract release `1.0.0`, wire version 1). Endpoints,
-  payload shapes, error envelope and conflict reasons follow
-  [symposion-contract](https://github.com/disafronov/symposion-contract).
-- **Telegram boundary** (`src/integrations/telegram.ts`): reads Telegram
-  WebApp `initData` and exchanges it with the server's deployment-specific
-  auth endpoint for an opaque bearer token. Telegram data never appears in
-  `/v1` requests; the endpoint path is configurable and outside the wire
-  contract.
+- **Godot 4.7.2 Web export** (`project.godot`, `src/`, `export_presets.cfg`):
+  the application UI and logic run in Godot; the Web export produces the HTML,
+  wasm, pck and JS shell assets in `dist/`.
+- **Browser integration boundary** (`src/browser_bridge.gd`,
+  `src/web_bridge.gd`, `web/symposion.js`): a small GDScript boundary supplies
+  configuration, history paths, browser storage, Telegram Mini App launch data
+  and QR rendering. `web/symposion.js` is browser plumbing, not an application
+  runtime; `web/vendor/qrcode.js` is a bundled MIT QR encoder.
+- **Domain adapter** (`src/contract/`): consumes the published Symposion `/v1`
+  wire protocol (wire version 1, pinned contract release `1.0.0`). It validates
+  `GET /v1/protocol`, validates recipient replies, ignores unknown fields, and
+  maps error codes and conflict reasons. It never sees Telegram data.
+- **Identity integration channel** (`src/integrations/auth_channel.gd`,
+  `src/integrations/telegram.gd`): `AuthChannel` is the boundary; Telegram is
+  one implementation channel that reads `initData` and exchanges it at the
+  deployment-specific endpoint for an opaque bearer token. Telegram is an
+  integration channel, not the domain boundary: domain requests use only
+  `Authorization: Bearer <token>`. The exchange endpoint is configurable
+  (`SYMPOSION_TELEGRAM_AUTH_PATH`, default `POST /api/v1/auth/telegram`).
 - **State refresh**: request/response snapshots. The table view polls the
-  server (default every 2 seconds) and fetches the current or latest game view;
-  there is no WebSocket requirement. Choices of other players are never
-  rendered while a game is collecting.
-- **Reconnect**: the server session is kept in `localStorage`; a reload reads
-  the current table and resolves the active game or the latest game history
-  for the result. Invite links use path routes (`/join/<token>`,
-  `/tables/<table_id>`) so Telegram's launch hash is not conflicted with
-  application routing.
+  server (every 2 seconds in `src/main.gd`) and fetches the current or latest
+  game view. Choices are private before explicit organizer
+  reveal; reveal is atomic on the server and visible to all authorized table
+  members. The client never renders another player's choice before reveal.
+- **Reconnect**: the session is persisted through browser storage; a reload
+  reads the current table and resolves the active game or latest game history
+  for the revealed result. Invite links use path routes (`/join/<token>`,
+  `/tables/<table_id>`) so Telegram launch hash data is not conflicted.
 
-Routes:
+Routes: `/` (create or join), `/join/<token>` (accept invitation),
+`/tables/<table_id>` (table members, invitation/QR and game state).
 
-| Route | Purpose |
-| --- | --- |
-| `/` | Create a table or join by pasted invite link/code |
-| `/join/<token>` | Accept a table invitation |
-| `/tables/<table_id>` | Table members, invitation/QR and current game |
+## Protocol behavior
 
-## Protocol compatibility
-
-- The client implements wire protocol **version 1** (`/v1`) and pins contract
-  release **1.0.0** as its compatibility baseline.
-- At startup it calls public `GET /v1/protocol` and verifies that
-  `wire_version` matches `SYMPOSION_WIRE_VERSION` (default `1`) and that
-  `rock_paper_scissors` is advertised. A mismatch fails closed with a clear
-  error instead of guessing compatibility.
-- Unknown JSON fields, future game types and unknown error codes are ignored
+- The client implements wire protocol **version 1** (`/v1`) against contract
+  release **1.0.0**, including the revised rock-paper-scissors scenario:
+  - two or more players with no fixed maximum; the organizer may play on equal
+    terms;
+  - three choice controls: Rock, Paper and Scissors;
+  - submitted choices remain private until explicit organizer reveal, even when
+    every player has already submitted; the game stays `active`;
+  - `POST /v1/tables/{table_id}/games/{game_id}/reveal` is organizer-only and
+    moves the game atomically to `revealed`; every authorized table member sees
+    every submitted choice; the client shows no winner or outcome;
+  - repeat play creates a new game at the same table.
+- At startup the client calls public `GET /v1/protocol` and verifies
+  `wire_version` matches `SYMPOSION_WIRE_VERSION` (default `1`) and
+  `rock_paper_scissors` is advertised. A mismatch fails closed.
+- Unknown JSON fields, future game types and unknown error codes are handled
   safely; only `rock_paper_scissors` is offered in the UI.
-- The provider credential exchange at `SYMPOSION_TELEGRAM_AUTH_PATH` is
-  deployment-specific integration outside the wire contract. The default path
-  matches the server's Telegram integration: `POST /api/v1/auth/telegram` with
-  `{"init_data":"<raw Telegram WebApp initData>"}`, returning
-  `{"access_token":"...","token_type":"Bearer","expires_at":"...","user":{"id":"...","display_name":"..."}}`.
-  The server must validate Telegram init data server-side; the client never
-  trusts a client-asserted identity and provides no test bypass.
 
 ## Configuration
 
@@ -71,29 +75,31 @@ Runtime configuration is generated by the container entrypoint into
 
 | Environment variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `SYMPOSION_SERVER_URL` | No | empty (same origin) | Base URL of the Symposion server, without `/v1`. Example: `https://symposion.example`. When empty, the browser calls the same origin. |
+| `SYMPOSION_SERVER_URL` | No | empty (same origin) | Base URL of the Symposion server, without `/v1`. Example: `https://symposion.example`. When empty, the browser calls its own origin. |
 | `SYMPOSION_PUBLIC_URL` | No | browser page origin | Public URL of this client used to build invite links and QR codes. Example: `https://play.symposion.example`. |
-| `SYMPOSION_WIRE_VERSION` | No | `1` | Wire protocol major version this deployment implements. A positive integer; must match the server's `/v1/protocol` advertisement. |
-| `SYMPOSION_TELEGRAM_AUTH_PATH` | No | `/api/v1/auth/telegram` | Absolute path on `SYMPOSION_SERVER_URL` for the deployment-specific Telegram credential exchange. Must start with a single `/`. |
+| `SYMPOSION_WIRE_VERSION` | No | `1` | Wire protocol major version this deployment implements. Positive integer; must match `/v1/protocol`. |
+| `SYMPOSION_TELEGRAM_AUTH_PATH` | No | `/api/v1/auth/telegram` | Absolute path on `SYMPOSION_SERVER_URL` for the deployment-specific identity exchange. Must start with a single `/`. |
 
 The container listens on port `8080` as unprivileged user `101` and exposes
-`GET /healthz` for liveness/readiness probes. Runtime environment values are
-validated by the entrypoint; invalid characters, whitespace, relative auth
-paths or a non-positive wire version stop the container with an error.
+`GET /healthz` for liveness/readiness probes. Runtime values are validated by
+the entrypoint; invalid characters, whitespace, relative auth paths or a
+non-positive wire version stop the container with an error.
 
-### Same-origin and CORS
+### Deployment contract and tenant coordination
 
-The browser calls `SYMPOSION_SERVER_URL/v1/...` directly. The recommended
-deployment routes one HTTPS host through the ingress:
+`SYMPOSION_SERVER_URL` empty plus an ingress that routes `/v1` and the configured
+Telegram auth path to `symposion-server`, with all other paths to
+`symposion-client`, is the intended same-origin deployment. This preserves the
+existing container contract used by `flux2-tenant-disafronov#10`:
 
-- `/v1/` and the configured Telegram auth path (default `/api/v1/auth/telegram`)
-  to `symposion-server`;
-- everything else to `symposion-client`.
+- port `8080`, UID/GID `101`, `/healthz`;
+- `SYMPOSION_SERVER_URL`, `SYMPOSION_PUBLIC_URL`, `SYMPOSION_WIRE_VERSION`,
+  `SYMPOSION_TELEGRAM_AUTH_PATH`;
+- static Web export served by nginx, same-origin server routes.
 
-If the server is deployed on a different origin, that server origin must allow
-CORS requests from the client origin (including the `Authorization` header and
-`Content-Type: application/json`). Using a same-origin ingress avoids CORS and
-lets `SYMPOSION_SERVER_URL` stay empty.
+No tenant manifest change is required for the Godot Web runtime. If the server
+is deployed on a separate origin, that server must allow CORS from the client
+origin (including the `Authorization` header and JSON content type).
 
 ### Telegram Mini App setup
 
@@ -108,28 +114,32 @@ lets `SYMPOSION_SERVER_URL` stay empty.
 
 ## Development
 
-Requires Node.js 26 and npm.
+Requires Godot 4.7.2 with Web export templates. GDScript tooling uses
+`gdtoolkit==4.5.0` (`gdlint`, `gdformat`); in the lab CI image it is provided by
+`ghcr.io/disafronov/godot-ci`.
 
 ```sh
-make install      # npm ci
-make dev          # Vite dev server on http://127.0.0.1:5173
-make test         # Vitest suite
-make typecheck    # tsc --noEmit
-make build        # type-check and production bundle in dist/
-make all          # checks + build
+make import       # refresh Godot class cache
+make test         # run the GDScript test runner
+make format-check # gdformat --check
+make lint         # gdlint
+make build        # export Web build into dist/ and copy browser helpers
+make check-export # verify the exported Web payload
+make all          # checks + build + export verification
 ```
 
-In development, set runtime configuration either by editing
-`public/config.js` locally (not committed with real values) or by adding a
-snippet before the app script; `public/config.js` defaults to an empty config,
-which means same-origin API and the default Telegram auth path.
+Set `GODOT`, `GDLINT` and `GDFORMAT` when the tools are not on `PATH` (for
+example `uvx --from gdtoolkit==4.5.0 gdlint`).
 
 ## Container image
 
 The repository inherits the shared semantic-docker workflow
-(`.github/workflows/docker.yml`); it builds `linux/amd64` and `linux/arm64`
-and publishes `ghcr.io/disafronov/symposion-client` for tags and pull requests.
-No workflow changes are required.
+(`.github/workflows/docker.yml`), which builds and publishes
+`ghcr.io/disafronov/symposion-client` for `linux/amd64` and `linux/arm64`.
+The builder stage uses the pinned Godot CI image (`linux/amd64`) to export the
+Web build, then the runtime stage serves the static export with the unprivileged
+nginx image. The export and nginx containers remain separate from the
+authoritative server image.
 
 Manual build and run:
 
@@ -141,28 +151,29 @@ docker run --rm -p 8080:8080 \
   symposion-client
 ```
 
-The image serves static assets from nginx with security headers, a strict
-content security policy (allowing the Telegram WebApp script), immutable asset
-caching and no-store runtime configuration.
+The image serves static assets with security headers, a content security policy
+sized for the Godot Web shell (including WebAssembly and the JavaScriptBridge
+eval path), cache-revalidation headers and no-store runtime configuration.
 
 ## Tests
 
-`npm test` (vitest, happy-dom) covers:
+`make test` runs the dependency-free Godot test runner (`tests/run_tests.gd`):
 
-- runtime configuration validation, contract version checks and Telegram init
-  data extraction;
-- the `/v1` contract adapter: paths, headers, bodies, error envelope and
-  conflict reasons, malformed responses, unknown fields and auth endpoint
-  separation;
-- request routing and invite link extraction;
+- configuration validation, protocol versions and route/invite parsing;
 - session persistence, expiry and corrupt storage handling;
-- rendered views: organizer/participant controls, observer state, hidden
-  opponent choices, server-provided outcomes (not locally computed), future
-  game types, closed tables, HTML escaping and XSS protection;
-- an end-to-end in-memory contract server flow: Telegram auth, table creation,
-  invitation link and QR, join by link, RPS lobby, join/start, choice locking
-  and polling resolution, repeat play, reconnect from game history, session
-  expiry and polling recovery.
+- the `/v1` contract adapter: paths, bodies, bearer separation, error envelope
+  and conflict reasons, malformed responses, unknown fields and URL encoding;
+- Telegram as an isolated identity channel and QR rendering;
+- app state flows: Telegram channel auth, table creation, invitation/QR, join
+  by link and pasted link, three-player RPS, private choices before reveal,
+  explicit organizer reveal, reveal rejection before all submissions, no
+  winner/outcome fields, repeat play, reconnect from revealed history, closed
+  table guards, session expiry and polling recovery;
+- UI screens: three Rock/Paper/Scissors controls, organizer-only reveal and
+  start controls, non-organizer hiding of organizer controls, revealed choice
+  visualization without outcome calculation, invite link/QR, closed table and
+  auth/fatal/join-error screens.
 
-Docker Engine is not required for the test suite; container builds are left to
-the inherited workflow.
+Docker Engine is not required for `make test`; the export can be checked
+locally with `make build check-export`, while image publication is left to the
+inherited workflow.
