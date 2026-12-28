@@ -1,7 +1,12 @@
 .git
 .github
-node_modules
+.godot
+.godot-mcp-smoke
 dist
-coverage
+builds
+reports
 tests
-*.log
+__pycache__
+*.pyc
+.envrc
+.mcp.json

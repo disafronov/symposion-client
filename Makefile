@@ -1,28 +1,40 @@
-.DEFAULT_GOAL := help
+GODOT ?= godot
+GDLINT ?= gdlint
+GDFORMAT ?= gdformat
+PYTHON ?= python3
 
-.PHONY: help install dev build typecheck test check all clean
+.PHONY: help import format format-check lint test build check-export check all clean
 
 help: ## List available targets
-	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "%-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "%-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-install: ## Install locked dependencies
-	npm ci
+import: ## Import the Godot project and refresh the class cache
+	$(GODOT) --headless --path . --editor --import
 
-dev: ## Run the Vite development server
-	npm run dev
+format: ## Format GDScript with gdformat
+	$(GDFORMAT) src tests
 
-build: ## Type-check and build the static client into dist/
-	npm run build
+format-check: ## Check GDScript formatting without modifying files
+	$(GDFORMAT) --check src tests
 
-typecheck: ## Run the TypeScript compiler without emitting
-	npm run typecheck
+lint: ## Lint GDScript with gdlint
+	$(GDLINT) src tests
 
-test: ## Run the Vitest suite
-	npm test
+test: import ## Run the Godot test runner
+	$(GODOT) --headless --path . --script res://tests/run_tests.gd
 
-check: typecheck test ## Run the static checks and tests
+build: import ## Export the Godot Web client into dist/
+	mkdir -p dist
+	rm -rf dist/*
+	$(GODOT) --headless --path . --export-release "Web" dist/index.html
+	cp web/symposion.js web/vendor/qrcode.js dist/
 
-all: check build ## Run checks and produce the production build
+check-export: build ## Verify the exported Web payload
+	$(PYTHON) tests/check_export.py
 
-clean: ## Remove generated build output
-	rm -rf dist coverage
+check: format-check lint test ## Run formatting, lint and tests
+
+all: check build check-export ## Run checks and produce the Web export
+
+clean: ## Remove local build and import caches
+	rm -rf dist builds .godot
