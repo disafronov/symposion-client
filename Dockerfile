@@ -1,24 +1,29 @@
 # syntax=docker/dockerfile:1
 
-# Build the static mobile-first web client.
-FROM node:26.15-alpine3.25 AS build
+# Export the Godot Web client. The Godot CI image is linux/amd64 only, so the
+# export stage runs on that platform even when the runtime image targets arm64.
+FROM --platform=linux/amd64 barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd AS build
 
 WORKDIR /src
 
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
-
-COPY tsconfig.json vite.config.ts index.html ./
+COPY project.godot export_presets.cfg ./
 COPY src ./src
-COPY public ./public
-RUN npm run build
+RUN mkdir -p dist \
+    && godot --headless --path . --editor --import \
+    && godot --headless --path . --export-release "Web" dist/index.html \
+    && test -s dist/index.html \
+    && test -s dist/index.js \
+    && test -s dist/index.wasm \
+    && test -s dist/index.pck
 
-# Serve it with nginx as an unprivileged user; runtime configuration is
-# generated from environment variables by the entrypoint.
+COPY web/symposion.js web/vendor/qrcode.js ./dist/
+
+# Serve the static Web export with nginx as an unprivileged user; runtime
+# configuration is generated from environment variables by the entrypoint.
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine AS runtime
 
 LABEL org.opencontainers.image.title="symposion-client" \
-      org.opencontainers.image.description="Mobile-first Symposion web client for tables and the free rock-paper-scissors reference game" \
+      org.opencontainers.image.description="Mobile-first Godot Web client for Symposion tables and the free rock-paper-scissors reference game" \
       org.opencontainers.image.source="https://github.com/disafronov/symposion-client" \
       org.opencontainers.image.licenses="Apache-2.0"
 

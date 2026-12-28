@@ -1,5 +1,14 @@
-node_modules/
+# Godot import cache and local tool state
+.godot/
+.godot-mcp-smoke/
+
+# Export and local build artifacts
 dist/
-coverage/
-*.tsbuildinfo
-.DS_Store
+builds/
+reports/
+__pycache__/
+*.pyc
+
+# Local environment overrides
+.envrc
+.mcp.json
