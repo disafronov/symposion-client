@@ -1,0 +1,322 @@
+extends "res://tests/test_case.gd"
+
+const FakeBridge = preload("res://tests/helpers/fake_bridge.gd")
+const FakeContract = preload("res://tests/helpers/fake_contract.gd")
+const FakeAuth = preload("res://tests/helpers/fake_auth.gd")
+
+var _nodes: Array[Node] = []
+
+
+func cleanup() -> void:
+	for node: Node in _nodes:
+		if is_instance_valid(node):
+			node.free()
+	_nodes = []
+
+
+func _png_data_url() -> String:
+	var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	image.fill(Color.WHITE)
+	return "data:image/png;base64," + Marshalls.raw_to_base64(image.save_png_to_buffer())
+
+
+func _ui_env(
+	path: String = "/",
+	init_data: String = "init-alice",
+	user_id: String = "pt-alice",
+	display_name: String = "Alice",
+	config_override: Dictionary = {},
+	existing_fake: Object = null
+) -> Dictionary:
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://client.test"
+	bridge.path = path
+	bridge.qr_url = _png_data_url()
+	var config := {
+		"serverUrl": "https://server.test",
+		"publicUrl": "https://client.test",
+		"wireVersion": 1,
+		"telegramAuthPath": "/api/v1/auth/telegram",
+	}
+	config.merge(config_override, true)
+	bridge.set_config(config)
+	var fake = existing_fake if existing_fake != null else FakeContract.new()
+	var auth = FakeAuth.new()
+	auth.init_data_value = init_data
+	auth.result = FakeAuth.session_for(user_id, display_name)
+	var app := SymposionApp.new(bridge, fake, auth)
+	var ui := ClientUI.new()
+	ui.name = "ClientUI"
+	_nodes.append(ui)
+	var qr_provider := QrProvider.new(bridge)
+	ui.bind(app, qr_provider)
+	return {"app": app, "bridge": bridge, "fake": fake, "auth": auth, "ui": ui}
+
+
+func _text(node: Node) -> String:
+	var result := ""
+	if node is Label:
+		result += (node as Label).text + "\n"
+	elif node is Button:
+		result += (node as Button).text + "\n"
+	elif node is LineEdit:
+		result += (node as LineEdit).text + "\n"
+	for child: Node in node.get_children():
+		result += _text(child)
+	return result
+
+
+func _button(ui: ClientUI, node_name: String) -> Button:
+	return ui.find_child(node_name, true, false) as Button
+
+
+func test_home_ui_creates_table_and_renders_invite_qr() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	var create_button := _button(ui, "CreateTableButton")
+	assert_not_null(create_button)
+	assert_true(create_button.custom_minimum_size.y >= 48.0)
+	assert_not_null(ui.find_child("InviteInput", true, false))
+	var join_button := _button(ui, "JoinButton")
+	assert_not_null(join_button)
+	assert_true(join_button.custom_minimum_size.y >= 48.0)
+	assert_eq(ui.anchor_right, 1.0)
+
+	create_button.pressed.emit()
+	await wait_for(func() -> bool: return app.screen_kind == "table", "table screen")
+	assert_not_null(ui.find_child("CreateInviteButton", true, false))
+	var invite_button := _button(ui, "CreateInviteButton")
+	invite_button.pressed.emit()
+	await wait_for(func() -> bool: return app.invitation_token != "", "invitation token")
+	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
+	assert_not_null(link_input)
+	assert_eq(link_input.text, "https://client.test/join/invite-token-1")
+	var qr := ui.find_child("InviteQR", true, false) as TextureRect
+	assert_not_null(qr)
+	assert_not_null(qr.texture)
+
+
+func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	await app.create_game("rock_paper_scissors")
+	await app.join_game()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/players",
+			fake.token_for("pt-bob"),
+		)
+	)
+	await app.poll()
+	await app.start_game()
+	assert_eq(app.game.get("status"), "active")
+
+	var choice_rock := _button(ui, "ChoiceRock")
+	var choice_paper := _button(ui, "ChoicePaper")
+	var choice_scissors := _button(ui, "ChoiceScissors")
+	assert_not_null(choice_rock)
+	assert_not_null(choice_paper)
+	assert_not_null(choice_scissors)
+	assert_eq(choice_rock.text, "Rock")
+	assert_eq(choice_paper.text, "Paper")
+	assert_eq(choice_scissors.text, "Scissors")
+	assert_not_null(_button(ui, "RevealGameButton"))
+
+	# Revealing before every player submitted is rejected by the server.
+	_button(ui, "RevealGameButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return app.notice.contains("Every player must submit"),
+		"reveal conflict notice"
+	)
+	assert_eq(app.game.get("status"), "active")
+
+	choice_paper.pressed.emit()
+	await wait_for(
+		func() -> bool: return bool(app.self_player().get("submitted", false)), "submitted choice"
+	)
+	assert_null(_button(ui, "ChoiceRock"))
+	var submitted_text := _text(ui)
+	assert_contains(submitted_text, "Waiting for the reveal.")
+
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-bob"),
+			{"action": "choose", "choice": "rock"},
+		)
+	)
+	await app.poll()
+	assert_eq(app.game.get("status"), "active")
+	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
+	assert_not_null(bob_label)
+	assert_eq(bob_label.text, "pt-bob - Ready")
+	assert_false(_text(ui).contains("You win"))
+
+	_button(ui, "RevealGameButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return str(app.game.get("status", "")) == "revealed", "revealed game"
+	)
+	var revealed_bob := ui.find_child("Player_pt-bob", true, false) as Label
+	assert_not_null(revealed_bob)
+	assert_eq(revealed_bob.text, "pt-bob - Rock")
+	var revealed_text := _text(ui)
+	assert_contains(revealed_text, "All choices revealed.")
+	assert_contains(revealed_text, "Revealed")
+	assert_not_contains(revealed_text, "You win")
+	assert_not_contains(revealed_text, "You lose")
+	assert_not_contains(revealed_text, "Winner")
+	assert_not_null(_button(ui, "CreateGameButton"))
+
+	_button(ui, "CreateGameButton").pressed.emit()
+	await wait_for(func() -> bool: return str(app.game.get("status", "")) == "open", "repeat game")
+	assert_eq(str(app.game.get("game_id", "")), "game-2")
+
+
+func test_non_organizer_ui_hides_organizer_controls() -> void:
+	var setup_env := _ui_env()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+	await setup_app.create_game("rock_paper_scissors")
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/players",
+			fake.token_for("pt-bob"),
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/players",
+			fake.token_for("pt-alice"),
+		)
+	)
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/start", fake.token_for("pt-alice"))
+
+	var bob_env := _ui_env("/tables/tbl-1", "init-bob", "pt-bob", "Bob", {}, fake)
+	var bob_app: SymposionApp = bob_env.app
+	var bob_ui: ClientUI = bob_env.ui
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_null(_button(bob_ui, "RevealGameButton"))
+	assert_null(_button(bob_ui, "StartGameButton"))
+	assert_null(_button(bob_ui, "CreateInviteButton"))
+	assert_null(_button(bob_ui, "CreateGameButton"))
+	assert_null(bob_ui.find_child("InviteLinkInput", true, false))
+	assert_not_null(_button(bob_ui, "ChoiceRock"))
+	assert_eq(bob_bridge.path, "/tables/tbl-1")
+
+	await bob_app.choose("rock")
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-alice"),
+			{"action": "choose", "choice": "paper"},
+		)
+	)
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/reveal", fake.token_for("pt-alice"))
+	await bob_app.poll()
+	assert_eq(bob_app.game.get("status"), "revealed")
+	var revealed_text := _text(bob_ui)
+	assert_contains(revealed_text, "All choices revealed.")
+	assert_contains((bob_ui.find_child("Player_pt-alice", true, false) as Label).text, "Paper")
+	assert_contains((bob_ui.find_child("Player_pt-bob", true, false) as Label).text, "Rock")
+	assert_not_contains(revealed_text, "You win")
+	assert_not_contains(revealed_text, "You lose")
+	assert_null(_button(bob_ui, "RevealGameButton"))
+	assert_null(_button(bob_ui, "CreateGameButton"))
+
+
+func test_closed_table_ui_hides_mutation_controls() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
+	await app.poll()
+	assert_eq(app.table.get("status"), "closed")
+	assert_null(_button(ui, "CreateInviteButton"))
+	assert_null(ui.find_child("InviteLinkInput", true, false))
+	assert_null(_button(ui, "CreateGameButton"))
+	assert_null(_button(ui, "JoinGameButton"))
+	assert_null(_button(ui, "StartGameButton"))
+	assert_null(_button(ui, "RevealGameButton"))
+	var text := _text(ui)
+	assert_contains(text, "Closed")
+	assert_contains(text, "This table is closed.")
+
+
+func test_ui_auth_fatal_and_join_error_screens() -> void:
+	var auth_env := _ui_env("/", "")
+	var auth_app: SymposionApp = auth_env.app
+	var auth_ui: ClientUI = auth_env.ui
+	await auth_app.start()
+	assert_eq(auth_app.screen_kind, "auth")
+	assert_contains(_text(auth_ui), "Sign in with Telegram")
+	var retry := _button(auth_ui, "RetryAuthButton")
+	assert_not_null(retry)
+	retry.pressed.emit()
+	await wait_for(
+		func() -> bool: return auth_app.screen_message.contains("inside Telegram"),
+		"auth retry message"
+	)
+
+	var fatal_env := _ui_env("/", "init-alice", "pt-alice", "Alice", {"wireVersion": "nope"})
+	var fatal_app: SymposionApp = fatal_env.app
+	var fatal_ui: ClientUI = fatal_env.ui
+	await fatal_app.start()
+	assert_eq(fatal_app.screen_kind, "fatal")
+	assert_contains(_text(fatal_ui), "Configuration error")
+	assert_not_null(_button(fatal_ui, "RetryBootButton"))
+
+	var join_env := _ui_env("/join/missing", "init-bob", "pt-bob", "Bob")
+	var join_app: SymposionApp = join_env.app
+	var join_ui: ClientUI = join_env.ui
+	await join_app.start()
+	assert_eq(join_app.screen_kind, "join_error")
+	assert_contains(_text(join_ui), "Unable to join table")
+	var back := _button(join_ui, "BackHomeButton")
+	assert_not_null(back)
+	back.pressed.emit()
+	await wait_for(func() -> bool: return join_app.screen_kind == "home", "home after back")
+	assert_not_null(_button(join_ui, "CreateTableButton"))

@@ -1,0 +1,528 @@
+extends "res://tests/test_case.gd"
+
+const FakeBridge = preload("res://tests/helpers/fake_bridge.gd")
+const FakeContract = preload("res://tests/helpers/fake_contract.gd")
+const FakeAuth = preload("res://tests/helpers/fake_auth.gd")
+
+
+func _make_app(
+	wire_version: int = 1,
+	contract_version: String = "1.0.0",
+	game_types: Array = ["rock_paper_scissors"],
+	init_data: String = "init-alice",
+	auth_result: ContractResult = null
+) -> Dictionary:
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://client.test"
+	(
+		bridge
+		. set_config(
+			{
+				"serverUrl": "https://server.test",
+				"publicUrl": "https://client.test",
+				"wireVersion": wire_version,
+				"telegramAuthPath": "/api/v1/auth/telegram",
+			}
+		)
+	)
+	var fake = FakeContract.new()
+	fake.wire_version = wire_version
+	fake.contract_version = contract_version
+	fake.game_types = game_types.duplicate()
+	var auth = FakeAuth.new()
+	auth.init_data_value = init_data
+	if auth_result != null:
+		auth.result = auth_result
+	else:
+		auth.result = FakeAuth.session_for("pt-alice", "Alice")
+	var app := SymposionApp.new(bridge, fake, auth)
+	return {"app": app, "bridge": bridge, "fake": fake, "auth": auth}
+
+
+func _bob_app(fake: Object, path: String = "/") -> Dictionary:
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://client.test"
+	bridge.path = path
+	(
+		bridge
+		. set_config(
+			{
+				"serverUrl": "https://server.test",
+				"publicUrl": "https://client.test",
+				"wireVersion": 1,
+				"telegramAuthPath": "/api/v1/auth/telegram",
+			}
+		)
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-bob"
+	auth.result = FakeAuth.session_for("pt-bob", "Bob")
+	var app := SymposionApp.new(bridge, fake, auth)
+	return {"app": app, "bridge": bridge, "auth": auth}
+
+
+func _setup_game(
+	fake: Object, players: Array = ["pt-alice", "pt-bob"], observers: Array = []
+) -> Dictionary:
+	var owner_token: String = fake.token_for("pt-alice")
+	var table_result: ContractResult = fake.api("POST", "/v1/tables", owner_token)
+	var table_id := str(table_result.data.get("table_id", ""))
+	var invitation_result: ContractResult = fake.api(
+		"POST", "/v1/tables/%s/invitations" % table_id, owner_token
+	)
+	var token := str(invitation_result.data.get("token", ""))
+	for user_id: Variant in players + observers:
+		var actor := str(user_id)
+		if actor == "pt-alice":
+			continue
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/invitations/accept",
+				fake.token_for(actor),
+				{"token": token},
+			)
+		)
+	var game_result: ContractResult = (
+		fake
+		. api(
+			"POST",
+			"/v1/tables/%s/games" % table_id,
+			owner_token,
+			{"game_type": "rock_paper_scissors"},
+		)
+	)
+	var game_id := str(game_result.data.get("game_id", ""))
+	for user_id: Variant in players:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/tables/%s/games/%s/players" % [table_id, game_id],
+				fake.token_for(str(user_id)),
+			)
+		)
+	return {"table_id": table_id, "game_id": game_id, "token": token}
+
+
+func test_authenticates_with_channel_and_shows_home() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	var auth = env.auth
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(auth.activate_calls, 1)
+	assert_eq(auth.authenticate_calls, ["init-alice"])
+	assert_eq(str(app.session.get("access_token", "")), "token-pt-alice")
+	assert_ne(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_eq(fake.requests[0].url, "https://server.test/v1/protocol")
+	assert_eq(fake.requests[0].token, "")
+
+
+func test_prompts_auth_without_session_or_init_data() -> void:
+	var env := _make_app(1, "1.0.0", ["rock_paper_scissors"], "")
+	var app: SymposionApp = env.app
+	var auth = env.auth
+	await app.start()
+	assert_eq(app.screen_kind, "auth")
+	assert_true(auth.authenticate_calls.is_empty())
+	await app.retry_auth()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, "Open this page inside Telegram to sign in.")
+
+
+func test_reports_invalid_telegram_credential() -> void:
+	var env := _make_app(
+		1,
+		"1.0.0",
+		["rock_paper_scissors"],
+		"init-unknown",
+		ContractResult.failure(401, "unauthorized", "Invalid Telegram init data."),
+	)
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	await app.start()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, "Invalid Telegram init data.")
+	assert_true(app.session.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+
+
+func test_rejects_incompatible_protocol_and_missing_rps() -> void:
+	var incompatible_env := _make_app()
+	var incompatible_app: SymposionApp = incompatible_env.app
+	var incompatible_fake = incompatible_env.fake
+	incompatible_fake.wire_version = 2
+	await incompatible_app.start()
+	assert_eq(incompatible_app.screen_kind, "fatal")
+	assert_eq(incompatible_app.screen_title, "Incompatible server protocol")
+	assert_eq(incompatible_fake.requests.size(), 1)
+	assert_eq(incompatible_fake.requests[0].url, "https://server.test/v1/protocol")
+
+	var missing_env := _make_app(1, "1.0.0", ["chess"])
+	var missing_app: SymposionApp = missing_env.app
+	await missing_app.start()
+	assert_eq(missing_app.screen_kind, "fatal")
+	assert_eq(missing_app.screen_title, "Unsupported server")
+	assert_contains(missing_app.screen_message, "rock_paper_scissors")
+
+
+func test_empty_server_url_uses_page_origin() -> void:
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://same-origin.test"
+	bridge.set_config({"wireVersion": 1})
+	var fake = FakeContract.new()
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-alice"
+	auth.result = FakeAuth.session_for("pt-alice", "Alice")
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(fake.requests[0].url, "https://same-origin.test/v1/protocol")
+	assert_eq(app.screen_kind, "home")
+
+
+func test_configuration_error_is_fatal_without_requests() -> void:
+	var env := _make_app()
+	var bridge: BrowserBridge = env.bridge
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	var auth = env.auth
+	bridge.set_config({"wireVersion": "nope"})
+	app = SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(app.screen_kind, "fatal")
+	assert_eq(app.screen_title, "Configuration error")
+	assert_true(fake.requests.is_empty())
+	assert_eq(auth.activate_calls, 0)
+
+
+func test_create_table_invite_three_players_reveal_and_repeat() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	await app.start()
+
+	await app.create_table()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(bridge.path, "/tables/tbl-1")
+	assert_eq(bridge.push_paths, ["/tables/tbl-1"])
+	assert_true(app.invitation_token.is_empty())
+	assert_eq(app.invite_url(), "")
+
+	await app.create_invitation()
+	assert_eq(app.invitation_token, "invite-token-1")
+	assert_eq(app.invite_url(), "https://client.test/join/invite-token-1")
+	assert_eq(fake.requests[-1].body, null)
+
+	await app.create_game("rock_paper_scissors")
+	assert_eq(app.game.get("game_id"), "game-1")
+	assert_eq(app.game.get("status"), "open")
+	assert_eq(app.game.get("you").get("role"), "observer")
+	assert_eq(app.table.get("current_game_id"), "game-1")
+	assert_true(app.self_player().is_empty())
+
+	await app.join_game()
+	assert_eq(app.game.get("you").get("role"), "player")
+	assert_eq(app.game.get("players").size(), 1)
+
+	for user_id: String in ["pt-bob", "pt-carol", "pt-dave"]:
+		var accepted: ContractResult = (
+			fake
+			. api(
+				"POST",
+				"/v1/invitations/accept",
+				fake.token_for(user_id),
+				{"token": "invite-token-1"},
+			)
+		)
+		assert_true(accepted.ok)
+	for user_id: String in ["pt-bob", "pt-carol"]:
+		var joined: ContractResult = (
+			fake
+			. api(
+				"POST",
+				"/v1/tables/tbl-1/games/game-1/players",
+				fake.token_for(user_id),
+			)
+		)
+		assert_true(joined.ok)
+
+	await app.poll()
+	assert_eq(app.table.get("members").size(), 4)
+	assert_eq(app.game.get("players").size(), 3)
+	assert_eq(app.game.get("status"), "open")
+
+	await app.start_game()
+	assert_eq(app.game.get("status"), "active")
+	assert_eq(app.game.get("players").size(), 3)
+	assert_false(app.game.has("result"))
+
+	await app.choose("paper")
+	assert_eq(app.game.get("status"), "active")
+	assert_eq(app.self_player().get("choice"), "paper")
+	assert_eq(app.game.get("players")[1].get("choice"), null)
+	assert_eq(app.game.get("players")[2].get("choice"), null)
+
+	await app.reveal_game()
+	assert_eq(app.game.get("status"), "active")
+	assert_eq(
+		app.notice,
+		"Every player must submit a choice before the organiser can reveal them.",
+	)
+
+	for entry: Array in [["pt-bob", "rock"], ["pt-carol", "scissors"]]:
+		var submitted: ContractResult = (
+			fake
+			. api(
+				"POST",
+				"/v1/tables/tbl-1/games/game-1/actions",
+				fake.token_for(str(entry[0])),
+				{"action": "choose", "choice": str(entry[1])},
+			)
+		)
+		assert_true(submitted.ok)
+		assert_eq(submitted.data.get("status"), "active")
+
+	await app.poll()
+	assert_eq(app.game.get("status"), "active")
+	for player: Dictionary in app.game.get("players"):
+		assert_eq(player.get("submitted"), true)
+	assert_eq(app.game.get("players")[0].get("choice"), "paper")
+	assert_eq(app.game.get("players")[1].get("choice"), null)
+	assert_eq(app.game.get("players")[2].get("choice"), null)
+
+	await app.reveal_game()
+	assert_eq(app.game.get("status"), "revealed")
+	assert_eq(app.game.get("players")[0].get("choice"), "paper")
+	assert_eq(app.game.get("players")[1].get("choice"), "rock")
+	assert_eq(app.game.get("players")[2].get("choice"), "scissors")
+	assert_false(app.game.has("result"))
+	assert_eq(app.notice, "")
+
+	await app.create_game("rock_paper_scissors")
+	assert_eq(app.game.get("game_id"), "game-2")
+	assert_eq(app.game.get("status"), "open")
+	assert_eq(app.table.get("current_game_id"), "game-2")
+	assert_eq(fake.game_count(), 2)
+	assert_eq(bridge.path, "/tables/tbl-1")
+
+
+func test_join_via_link_and_home_form() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bob_env := _bob_app(fake, "/join/invite-token-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_app.table.get("table_id"), "tbl-1")
+	assert_eq(bob_bridge.path, "/tables/tbl-1")
+	assert_eq(bob_bridge.replace_paths, ["/tables/tbl-1"])
+	assert_true(bob_app.invitation_token.is_empty())
+	assert_eq(bob_app.table.get("members").size(), 2)
+
+	var form_env := _bob_app(fake, "/")
+	# Bob is already a member, and accepting again is idempotent.
+	var form_app: SymposionApp = form_env.app
+	var form_bridge: BrowserBridge = form_env.bridge
+	await form_app.start()
+	assert_eq(form_app.screen_kind, "home")
+	await form_app.enter_invite_code("not a valid link")
+	assert_eq(form_app.screen_kind, "home")
+	assert_eq(form_app.screen_message, "Enter a valid invite link or code.")
+	assert_eq(form_app.invite_value, "not a valid link")
+	await form_app.enter_invite_code("https://client.test/join/invite-token-1")
+	assert_eq(form_app.screen_kind, "table")
+	assert_eq(form_bridge.path, "/tables/tbl-1")
+	assert_true(form_bridge.push_paths.has("/join/invite-token-1"))
+
+
+func test_join_error_and_navigation_home() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+
+	var bob_env := _bob_app(fake, "/join/missing")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "join_error")
+	assert_eq(bob_app.screen_title, "missing")
+	assert_eq(bob_app.screen_message, "No matching resource was found.")
+	await bob_app.navigate_home()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_bridge.path, "/")
+
+
+func test_reconnect_loads_revealed_history_and_invitation() -> void:
+	var env := _make_app()
+	var fake = env.fake
+	var ids := _setup_game(fake, ["pt-alice", "pt-bob", "pt-carol"], ["pt-dave"])
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/start", fake.token_for("pt-alice"))
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-alice"),
+			{"action": "choose", "choice": "paper"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-bob"),
+			{"action": "choose", "choice": "rock"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-carol"),
+			{"action": "choose", "choice": "scissors"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/reveal",
+			fake.token_for("pt-alice"),
+		)
+	)
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://client.test"
+	bridge.path = "/tables/%s" % ids.table_id
+	(
+		bridge
+		. set_config(
+			{
+				"serverUrl": "https://server.test",
+				"publicUrl": "https://client.test",
+				"wireVersion": 1,
+				"telegramAuthPath": "/api/v1/auth/telegram",
+			}
+		)
+	)
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = ""
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.game.get("status"), "revealed")
+	assert_eq(app.game.get("players")[0].get("choice"), "paper")
+	assert_eq(app.game.get("players")[1].get("choice"), "rock")
+	assert_eq(app.game.get("players")[2].get("choice"), "scissors")
+	assert_true(app.game.has("result") == false)
+	assert_eq(app.invitation_token, "invite-token-1")
+
+
+func test_unauthorized_clears_session_and_returns_to_auth() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	bridge.path = "/tables/tbl-1"
+	fake.forced_failure_suffix = "/v1/tables/tbl-1"
+	fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
+	await app.start()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(
+		app.screen_message, "Your session expired. Open this page in Telegram to sign in again."
+	)
+	assert_true(app.session.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+
+
+func test_conflict_reasons_poll_errors_and_refresh() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	var ids := _setup_game(fake, ["pt-alice", "pt-bob"])
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/start", fake.token_for("pt-alice"))
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/actions",
+			fake.token_for("pt-alice"),
+			{"action": "choose", "choice": "rock"},
+		)
+	)
+	bridge.path = "/tables/tbl-1"
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = ""
+	app = SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(app.game.get("status"), "active")
+	assert_eq(app.self_player().get("choice"), "rock")
+
+	await app.choose("scissors")
+	assert_eq(app.notice, "Your choice is already locked in.")
+	assert_eq(app.game.get("status"), "active")
+	assert_eq(app.self_player().get("choice"), "rock")
+
+	fake.forced_failure_suffix = "/v1/tables/tbl-1"
+	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
+	await app.poll()
+	assert_eq(app.poll_error, "temporarily down")
+	fake.forced_failure = null
+	await app.poll()
+	assert_eq(app.poll_error, "")
+
+	fake.forced_failure_suffix = "/v1/tables/tbl-1/games"
+	fake.forced_failure = ContractResult.failure(
+		409, "conflict", "A game is already open or active at this table.", "game_in_progress"
+	)
+	await app.create_game("rock_paper_scissors")
+	assert_eq(app.notice, "A game is already in progress at this table.")
+	fake.forced_failure = null
+	assert_eq(ids.table_id, "tbl-1")
+
+
+func test_start_and_repeat_guards_and_supported_games() -> void:
+	var env := _make_app(1, "1.0.0", ["rock_paper_scissors", "future_game"])
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	await app.start()
+	assert_eq(app.supported_game_types(), ["rock_paper_scissors"])
+	await app.create_table()
+	await app.create_game("rock_paper_scissors")
+	await app.join_game()
+	await app.start_game()
+	assert_eq(app.game.get("status"), "open")
+	assert_eq(
+		app.notice,
+		"At least two players are needed before the game can start.",
+	)
+	await app.create_game("rock_paper_scissors")
+	assert_eq(app.notice, "A game is already in progress at this table.")
+	assert_eq(fake.game_count(), 1)

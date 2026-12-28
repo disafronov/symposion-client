@@ -1,0 +1,2 @@
+# Missing keys are filled from the gdlint defaults.
+max-file-lines: 3000
