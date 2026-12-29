@@ -7,9 +7,9 @@ extends RefCounted
 ## calculation.
 
 const USERS := {
-	"pt-alice": {"display_name": "Alice", "init_data": "init-alice"},
-	"pt-bob": {"display_name": "Bob", "init_data": "init-bob"},
-	"pt-carol": {"display_name": "Carol", "init_data": "init-carol"},
+	"pt-alice": {"display_name": "Alice", "username": "alice_w", "init_data": "init-alice"},
+	"pt-bob": {"display_name": "Bob", "username": "bob_tg", "init_data": "init-bob"},
+	"pt-carol": {"display_name": "Carol", "username": null, "init_data": "init-carol"},
 	"pt-dave": {"display_name": "Dave", "init_data": "init-dave"},
 }
 const PUBLIC_IDS: Array[String] = ["A7F2", "B8C3", "C9D4"]
@@ -467,15 +467,16 @@ func _table_view(table: Dictionary) -> Dictionary:
 			break
 	var members: Array = []
 	for participant_id: String in table.member_ids:
-		(
-			members
-			. append(
-				{
-					"participant_id": participant_id,
-					"role": "organizer" if participant_id == table.organizer_id else "member",
-				}
-			)
-		)
+		var member := {
+			"participant_id": participant_id,
+			"role": "organizer" if participant_id == table.organizer_id else "member",
+		}
+		var user: Dictionary = users.get(participant_id, {})
+		if user.has("display_name"):
+			member["display_name"] = str(user["display_name"])
+		if user.has("username"):
+			member["username"] = user["username"]
+		members.append(member)
 	return {
 		"table_id": table.table_id,
 		"name": table.name,

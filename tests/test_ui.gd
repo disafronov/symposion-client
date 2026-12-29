@@ -330,7 +330,7 @@ func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:
 	assert_eq(app.game.get("status"), "active")
 	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
 	assert_not_null(bob_label)
-	assert_eq(bob_label.text, "pt-bob - Ready")
+	assert_eq(bob_label.text, "Bob (@bob_tg) - Ready")
 	assert_false(_text(ui).contains("You win"))
 
 	_button(ui, "RevealGameButton").pressed.emit()
@@ -339,7 +339,7 @@ func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:
 	)
 	var revealed_bob := ui.find_child("Player_pt-bob", true, false) as Label
 	assert_not_null(revealed_bob)
-	assert_eq(revealed_bob.text, "pt-bob - Rock")
+	assert_eq(revealed_bob.text, "Bob (@bob_tg) - Rock")
 	var revealed_text := _text(ui)
 	assert_contains(revealed_text, "All choices revealed.")
 	assert_contains(revealed_text, "Completed")
@@ -572,12 +572,70 @@ func test_organizer_observer_ui_can_reveal_but_not_choose() -> void:
 	)
 	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
 	var carol_label := ui.find_child("Player_pt-carol", true, false) as Label
-	assert_eq(bob_label.text, "pt-bob - Paper")
-	assert_eq(carol_label.text, "pt-carol - Scissors")
+	assert_eq(bob_label.text, "Bob (@bob_tg) - Paper")
+	assert_eq(carol_label.text, "Carol - Scissors")
 	var text := _text(ui)
 	assert_contains(text, "All choices revealed.")
 	assert_not_contains(text, "You win")
 	assert_not_contains(text, "Winner")
+
+
+func test_member_and_player_lists_show_profiles_with_safe_fallbacks() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	fake.users["pt-alice"] = {"init_data": "init-alice"}
+	fake.users["pt-bob"] = {
+		"display_name": "Bob Builder", "username": "bobby", "init_data": "init-bob"
+	}
+	fake.users["pt-carol"] = {
+		"display_name": "Carol C", "username": null, "init_data": "init-carol"
+	}
+	fake.users["pt-dave"] = {"init_data": "init-dave"}
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	for user_id: String in ["pt-bob", "pt-carol", "pt-dave"]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/invitations/accept",
+				fake.token_for(user_id),
+				{"token": "invite-token-1"},
+			)
+		)
+	await app.poll()
+	assert_eq(app.table.members[0].get("display_name"), null)
+	assert_eq(app.table.members[1].get("display_name"), "Bob Builder")
+	assert_eq(app.table.members[1].get("username"), "bobby")
+	assert_eq(app.table.members[2].get("username"), null)
+	assert_false(app.table.members[3].has("display_name"))
+	var alice_member := ui.find_child("Member_pt-alice", true, false) as Label
+	var bob_member := ui.find_child("Member_pt-bob", true, false) as Label
+	var carol_member := ui.find_child("Member_pt-carol", true, false) as Label
+	var dave_member := ui.find_child("Member_pt-dave", true, false) as Label
+	assert_eq(alice_member.text, "You (organizer)")
+	assert_eq(bob_member.text, "Bob Builder (@bobby)")
+	assert_eq(carol_member.text, "Carol C")
+	assert_eq(dave_member.text, "pt-dave")
+
+	await app.create_game("rock_paper_scissors")
+	await app.join_game()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/players",
+			fake.token_for("pt-bob"),
+		)
+	)
+	await app.poll()
+	var alice_player := ui.find_child("Player_pt-alice", true, false) as Label
+	var bob_player := ui.find_child("Player_pt-bob", true, false) as Label
+	assert_eq(alice_player.text, "You - Joined")
+	assert_eq(bob_player.text, "Bob Builder (@bobby) - Joined")
 
 
 func test_unknown_game_type_ui_is_safe() -> void:
