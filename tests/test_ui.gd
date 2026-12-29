@@ -84,6 +84,13 @@ func test_home_ui_creates_table_and_renders_invite_qr() -> void:
 
 	create_button.pressed.emit()
 	await wait_for(func() -> bool: return app.screen_kind == "table", "table screen")
+	assert_null(_button(ui, "CreateInviteButton"))
+	var invite_toggle := _button(ui, "InviteToggleButton")
+	assert_not_null(invite_toggle)
+	assert_eq(invite_toggle.text, "Invite [+]")
+	assert_true(invite_toggle.custom_minimum_size.y >= 48.0)
+	invite_toggle.pressed.emit()
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [-]")
 	assert_not_null(ui.find_child("CreateInviteButton", true, false))
 	var invite_button := _button(ui, "CreateInviteButton")
 	invite_button.pressed.emit()
@@ -113,6 +120,7 @@ func test_telegram_deep_link_invite_and_qr_target() -> void:
 	await app.create_invitation()
 	var expected := "https://t.me/symposion_bot/play?startapp=join_aW52aXRlLXRva2VuLTE"
 	assert_eq(app.invite_url(), expected)
+	_button(ui, "InviteToggleButton").pressed.emit()
 	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
 	assert_not_null(link_input)
 	assert_eq(link_input.text, expected)
@@ -120,6 +128,84 @@ func test_telegram_deep_link_invite_and_qr_target() -> void:
 	var qr := ui.find_child("InviteQR", true, false) as TextureRect
 	assert_not_null(qr)
 	assert_not_null(qr.texture)
+
+
+func test_invite_section_toggles_and_persists_expanded_state_on_refresh() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	# The Invite section starts collapsed on entering a table.
+	var invite_toggle := _button(ui, "InviteToggleButton")
+	assert_not_null(invite_toggle)
+	assert_eq(invite_toggle.text, "Invite [+]")
+	assert_null(_button(ui, "CreateInviteButton"))
+	assert_null(ui.find_child("InviteLinkInput", true, false))
+	assert_null(ui.find_child("InviteQR", true, false))
+	assert_eq(invite_toggle.get_parent().get_child_count(), 1)
+
+	invite_toggle.pressed.emit()
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [-]")
+	var create_button := _button(ui, "CreateInviteButton")
+	assert_not_null(create_button)
+	create_button.pressed.emit()
+	await wait_for(func() -> bool: return app.invitation_token != "", "invitation token")
+	assert_not_null(ui.find_child("InviteLinkInput", true, false))
+	assert_not_null(_button(ui, "CopyInviteButton"))
+	assert_not_null(ui.find_child("InviteQR", true, false))
+
+	# Polling/UI refresh keeps the section expanded within the same table.
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	await app.poll()
+	assert_eq(app.table.get("members", []).size(), 2)
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [-]")
+	assert_not_null(ui.find_child("InviteLinkInput", true, false))
+	assert_not_null(_button(ui, "CopyInviteButton"))
+	assert_not_null(ui.find_child("InviteQR", true, false))
+
+	# Collapsed state also survives a refresh, without hidden controls or gaps.
+	_button(ui, "InviteToggleButton").pressed.emit()
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [+]")
+	assert_null(ui.find_child("InviteLinkInput", true, false))
+	assert_null(ui.find_child("InviteQR", true, false))
+	assert_null(_button(ui, "CopyInviteButton"))
+	assert_eq(_button(ui, "InviteToggleButton").get_parent().get_child_count(), 1)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-carol"),
+			{"token": "invite-token-1"},
+		)
+	)
+	await app.poll()
+	assert_eq(app.table.get("members", []).size(), 3)
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [+]")
+	assert_null(ui.find_child("InviteLinkInput", true, false))
+	assert_null(ui.find_child("InviteQR", true, false))
+	assert_null(_button(ui, "CopyInviteButton"))
+	assert_eq(_button(ui, "InviteToggleButton").get_parent().get_child_count(), 1)
+
+	# Re-entering the table resets the section to collapsed.
+	_button(ui, "InviteToggleButton").pressed.emit()
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [-]")
+	await app.navigate_home()
+	env.bridge.path = "/tables/tbl-1"
+	await app.resolve_route()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [+]")
+	assert_null(ui.find_child("InviteLinkInput", true, false))
 
 
 func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:

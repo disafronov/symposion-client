@@ -27,6 +27,8 @@ var _who_label: Label
 var _scroll: ScrollContainer
 var _content: VBoxContainer
 var _built := false
+var _invite_expanded := false
+var _invite_table_id := ""
 
 
 func bind(p_app: SymposionApp, p_qr_provider: QrProvider) -> void:
@@ -43,6 +45,12 @@ func bind(p_app: SymposionApp, p_qr_provider: QrProvider) -> void:
 func render() -> void:
 	if app == null or _content == null:
 		return
+	var table_id := ""
+	if app.screen_kind == "table":
+		table_id = str(app.table.get("table_id", ""))
+	if table_id != _invite_table_id:
+		_invite_expanded = false
+		_invite_table_id = table_id
 	var saved_scroll := _scroll.scroll_vertical
 	for child: Node in _content.get_children():
 		_content.remove_child(child)
@@ -252,7 +260,20 @@ func _render_table() -> void:
 
 func _render_invite_card() -> void:
 	var card := _add_card()
-	_add_heading(card, "Invite")
+	var toggle := Button.new()
+	toggle.name = "InviteToggleButton"
+	toggle.text = "Invite [%s]" % ("-" if _invite_expanded else "+")
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toggle.flat = true
+	toggle.custom_minimum_size = Vector2(0, 48)
+	toggle.add_theme_font_size_override("font_size", 18)
+	toggle.add_theme_color_override("font_color", COLOR_INK)
+	toggle.add_theme_color_override("font_hover_color", COLOR_INK)
+	toggle.add_theme_color_override("font_pressed_color", COLOR_INK)
+	toggle.pressed.connect(_on_toggle_invite_pressed)
+	card.add_child(toggle)
+	if not _invite_expanded:
+		return
 	if app.invitation_token == "":
 		_add_label(card, "Create a link or QR code to invite people to this table.", COLOR_MUTED)
 		_add_button(
@@ -651,6 +672,11 @@ func _on_invite_submitted(text: String) -> void:
 
 func _on_navigate_home_pressed() -> void:
 	await app.navigate_home()
+
+
+func _on_toggle_invite_pressed() -> void:
+	_invite_expanded = not _invite_expanded
+	render()
 
 
 func _on_create_invite_pressed() -> void:
