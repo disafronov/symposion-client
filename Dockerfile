@@ -2,7 +2,7 @@
 
 # Export the Godot Web client. The Godot CI image is linux/amd64 only, so the
 # export stage runs on that platform even when the runtime image targets arm64.
-FROM --platform=linux/amd64 barichello/godot-ci:4.7.2@sha256:cdcca31e9194fd59a68a63f4b1b9c3981716819c520cd6f7966c5d72ca7246bd AS build
+FROM --platform=linux/amd64 barichello/godot-ci:4.8@sha256:e46abf1c5785e8da3fabb63388fddabeb01618be6e098c44d002d99e8cd003f2 AS build
 
 WORKDIR /src
 
