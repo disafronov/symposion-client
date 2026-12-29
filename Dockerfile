@@ -18,6 +18,9 @@ RUN mkdir -p dist \
 
 COPY web/symposion.js web/vendor/qrcode.js ./dist/
 
+# Precompress large Web export assets; retain originals for clients without gzip.
+RUN gzip -9 -k dist/index.wasm dist/index.pck dist/index.js
+
 # Serve the static Web export with nginx as an unprivileged user; runtime
 # configuration is generated from environment variables by the entrypoint.
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine AS runtime
