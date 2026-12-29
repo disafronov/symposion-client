@@ -1,10 +1,14 @@
 class_name HttpRequestTransport
 extends Node
 
-## HTTP/JSON transport built on Godot HTTPRequest. Sequential use is expected:
-## the application awaits each request and skips polling while busy.
+## HTTP/JSON transport built on Godot HTTPRequest. Requests are serialized so
+## a session reset or re-authentication can start safely while an old polling
+## request is still finishing.
+
+signal became_idle
 
 var _request: HTTPRequest
+var _busy := false
 
 
 func _init() -> void:
@@ -16,6 +20,9 @@ func _init() -> void:
 func request_json(
 	method: String, url: String, body: Variant = null, token: String = ""
 ) -> ContractResult:
+	while _busy:
+		await became_idle
+	_busy = true
 	var headers := PackedStringArray(["Accept: application/json"])
 	if body != null:
 		headers.append("Content-Type: application/json")
@@ -27,13 +34,20 @@ func request_json(
 		body_text = JSON.stringify(body)
 	var request_error := _request.request(url, headers, method_code, body_text)
 	if request_error != OK:
+		_finish_request()
 		return ContractResult.failure(0, "network_error", "Unable to reach the Symposion server.")
 	var completed: Array = await _request.request_completed
+	_finish_request()
 	if completed.size() < 4 or int(completed[0]) != HTTPRequest.RESULT_SUCCESS:
 		return ContractResult.failure(0, "network_error", "Unable to reach the Symposion server.")
 	var response_code := int(completed[1])
 	var response_body: PackedByteArray = completed[3]
 	return _result_from_response(response_code, response_body.get_string_from_utf8())
+
+
+func _finish_request() -> void:
+	_busy = false
+	became_idle.emit()
 
 
 ## Maps a contract HTTP method name to the Godot HTTPClient method code.

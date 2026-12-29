@@ -24,6 +24,7 @@ var qr_provider: QrProvider
 
 var _topbar_home: Button
 var _who_label: Label
+var _session_button: Button
 var _scroll: ScrollContainer
 var _content: VBoxContainer
 var _built := false
@@ -123,6 +124,19 @@ func _build_shell() -> void:
 	_who_label.add_theme_color_override("font_color", COLOR_MUTED)
 	_who_label.add_theme_font_size_override("font_size", 13)
 	topbar.add_child(_who_label)
+
+	_session_button = Button.new()
+	_session_button.name = "ResetSessionButton"
+	_session_button.text = "Reset session"
+	_session_button.flat = true
+	_session_button.tooltip_text = "Clear the stored session and sign in again"
+	_session_button.custom_minimum_size = Vector2(0, 48)
+	_session_button.add_theme_font_size_override("font_size", 13)
+	_session_button.add_theme_color_override("font_color", COLOR_MUTED)
+	_session_button.add_theme_color_override("font_hover_color", COLOR_INK)
+	_session_button.add_theme_color_override("font_pressed_color", COLOR_INK)
+	_session_button.pressed.connect(_on_reset_session_pressed)
+	topbar.add_child(_session_button)
 
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -760,6 +774,10 @@ func _on_retry_boot_pressed() -> void:
 
 func _on_retry_auth_pressed() -> void:
 	await app.retry_auth()
+
+
+func _on_reset_session_pressed() -> void:
+	await app.reset_session()
 
 
 func _on_create_table_pressed() -> void:

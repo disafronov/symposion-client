@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const FakeBridge = preload("res://tests/helpers/fake_bridge.gd")
 const FakeContract = preload("res://tests/helpers/fake_contract.gd")
 const FakeAuth = preload("res://tests/helpers/fake_auth.gd")
+const GatedTransport = preload("res://tests/helpers/gated_transport.gd")
 
 
 func _make_app(
@@ -141,7 +142,8 @@ func test_reports_invalid_telegram_credential() -> void:
 	var bridge: BrowserBridge = env.bridge
 	await app.start()
 	assert_eq(app.screen_kind, "auth")
-	assert_eq(app.screen_message, "Invalid Telegram init data.")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TELEGRAM_CREDENTIAL_INVALID)
+	assert_contains(app.screen_message, "reopen")
 	assert_true(app.session.is_empty())
 	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
 
@@ -581,9 +583,7 @@ func test_unauthorized_clears_session_and_returns_to_auth() -> void:
 	fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
 	await app.start()
 	assert_eq(app.screen_kind, "auth")
-	assert_eq(
-		app.screen_message, "Your session expired. Open this page in Telegram to sign in again."
-	)
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_SESSION_EXPIRED)
 	assert_true(app.session.is_empty())
 	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
 
@@ -839,3 +839,251 @@ func test_non_organizer_close_is_not_sent_and_errors_keep_table() -> void:
 	assert_eq(organizer_app.table.get("status"), "open")
 	assert_eq(organizer_app.screen_kind, "table")
 	assert_eq(organizer_app.notice, "temporarily down")
+
+
+func _shared_storage_bridge(path: String = "/") -> BrowserBridge:
+	var bridge: BrowserBridge = FakeBridge.new()
+	bridge.origin_text = "https://client.test"
+	bridge.path = path
+	bridge.set_config({"serverUrl": "https://server.test"})
+	return bridge
+
+
+func _fake_app_for(
+	bridge: BrowserBridge, fake: Object, init_data: String, user_id: String, display_name: String
+) -> Dictionary:
+	var auth = FakeAuth.new()
+	auth.init_data_value = init_data
+	auth.result = FakeAuth.session_for(user_id, display_name)
+	var app := SymposionApp.new(bridge, fake, auth)
+	return {"app": app, "auth": auth}
+
+
+func test_cross_account_session_reuse_is_prevented_with_shared_storage() -> void:
+	var fake = FakeContract.new()
+	var bridge := _shared_storage_bridge()
+	var alice_env := _fake_app_for(bridge, fake, "init-alice", "pt-alice", "Alice")
+	var alice_app: SymposionApp = alice_env.app
+	await alice_app.start()
+	await alice_app.create_table()
+	assert_eq(alice_app.screen_kind, "table")
+	assert_contains(bridge.storage_get(SessionStore.STORAGE_KEY), "pt-alice")
+
+	bridge.init_data = "init-bob"
+	var bob_env := _fake_app_for(bridge, fake, "init-bob", "pt-bob", "Bob")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_auth = bob_env.auth
+	var request_start: int = fake.requests.size()
+	await bob_app.start()
+	assert_eq(bob_auth.authenticate_calls, ["init-bob"])
+	assert_eq(str(bob_app.session.get("access_token", "")), "token-pt-bob")
+	assert_eq(str(bob_app.session.get("user", {}).get("id", "")), "pt-bob")
+	assert_eq(bob_app.screen_kind, "fatal")
+	assert_eq(bob_app.screen_title, "Cannot load table")
+	assert_true(bob_app.table.is_empty())
+	assert_contains(bridge.storage_get(SessionStore.STORAGE_KEY), "pt-bob")
+	for index in range(request_start, fake.requests.size()):
+		var request: Dictionary = fake.requests[index]
+		if str(request.get("url", "")).contains("/v1/tables"):
+			assert_eq(str(request.get("token", "")), "token-pt-bob")
+
+	bridge.init_data = "init-alice"
+	var alice_again_env := _fake_app_for(bridge, fake, "init-alice", "pt-alice", "Alice")
+	var alice_again: SymposionApp = alice_again_env.app
+	var alice_again_auth = alice_again_env.auth
+	await alice_again.start()
+	assert_eq(alice_again_auth.authenticate_calls, ["init-alice"])
+	assert_eq(str(alice_again.session.get("access_token", "")), "token-pt-alice")
+	assert_eq(alice_again.screen_kind, "table")
+	assert_eq(str(alice_again.table.get("table_id", "")), "tbl-1")
+	assert_contains(bridge.storage_get(SessionStore.STORAGE_KEY), "pt-alice")
+
+
+func test_expired_init_data_discards_cached_session_without_reuse() -> void:
+	var fake = FakeContract.new()
+	var bridge := _shared_storage_bridge("/tables/tbl-1")
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-expired"
+	auth.result = ContractResult.failure(401, "unauthorized", "Invalid Telegram init data.")
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(auth.authenticate_calls, ["init-expired"])
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TELEGRAM_CREDENTIAL_INVALID)
+	assert_contains(app.screen_message, "reopen")
+	assert_true(app.session.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_eq(fake.requests.size(), 1)
+	assert_eq(fake.requests[0].url, "https://server.test/v1/protocol")
+	for request: Dictionary in fake.requests:
+		assert_false(str(request.get("token", "")).contains("alice"))
+
+
+func test_missing_init_data_inside_telegram_fails_closed() -> void:
+	var fake = FakeContract.new()
+	var bridge := _shared_storage_bridge("/tables/tbl-1")
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = ""
+	auth.embedded = true
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_true(auth.authenticate_calls.is_empty())
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TELEGRAM_CREDENTIAL_MISSING)
+	assert_true(app.session.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_true(app.table.is_empty())
+	for request: Dictionary in fake.requests:
+		assert_false(str(request.get("token", "")).contains("alice"))
+
+
+func test_same_account_telegram_launch_verifies_and_preserves_invite() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bridge := _bob_telegram_bridge("/", ClientRouter.invite_start_param("invite-token-1"))
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-bob", "Bob").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-bob"
+	auth.launch_invite_token_value = "invite-token-1"
+	auth.result = FakeAuth.session_for("pt-bob", "Bob")
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_eq(auth.authenticate_calls, ["init-bob"])
+	assert_eq(str(app.session.get("user", {}).get("id", "")), "pt-bob")
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(_accept_request_count(fake), 1)
+	assert_contains(bridge.storage_get(SessionStore.STORAGE_KEY), "pt-bob")
+
+
+func test_unauthorized_reauthentication_recovers_current_route() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	assert_eq(app.screen_kind, "table")
+	fake.forced_failure_suffix = "/v1/tables/tbl-1"
+	fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
+	await app.poll()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_SESSION_EXPIRED)
+	assert_true(app.session.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_true(app.table.is_empty())
+	fake.forced_failure = null
+	await app.retry_auth()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(str(app.session.get("user", {}).get("id", "")), "pt-alice")
+	assert_ne(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+
+
+func test_pending_telegram_invite_survives_failed_auth_and_reset() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bridge := _bob_telegram_bridge("/", ClientRouter.invite_start_param("invite-token-1"))
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-bob-expired"
+	auth.launch_invite_token_value = "invite-token-1"
+	auth.result = ContractResult.failure(401, "unauthorized", "Invalid Telegram init data.")
+	var app := SymposionApp.new(bridge, fake, auth)
+	await app.start()
+	assert_true(app.session.is_empty())
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(_accept_request_count(fake), 0)
+
+	auth.init_data_value = "init-bob-fresh"
+	auth.result = FakeAuth.session_for("pt-bob", "Bob")
+	await app.reset_session()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(_accept_request_count(fake), 1)
+	assert_eq(auth.authenticate_calls, ["init-bob-expired", "init-bob-fresh"])
+
+
+func test_reset_session_clears_account_state_and_reauthenticates() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var auth = env.auth
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	assert_eq(app.screen_kind, "table")
+	assert_ne(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+
+	await app.reset_session()
+	assert_eq(auth.authenticate_calls, ["init-alice", "init-alice"])
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(bridge.path, "/tables/tbl-1")
+
+	auth.result = ContractResult.failure(401, "unauthorized", "Invalid Telegram init data.")
+	await app.reset_session()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TELEGRAM_CREDENTIAL_INVALID)
+	assert_true(app.session.is_empty())
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_eq(app.invitation_token, "")
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_false(app.busy)
+
+
+func test_reset_session_clears_state_and_ignores_inflight_poll() -> void:
+	var fake = FakeContract.new()
+	var ids := _setup_game(fake, ["pt-alice", "pt-bob"])
+	var bridge := _shared_storage_bridge("/tables/%s" % str(ids.table_id))
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = ""
+	var gated = GatedTransport.new()
+	gated.inner = fake
+	var app := SymposionApp.new(bridge, gated, auth)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.game.get("status"), "open")
+
+	gated.gate_suffix = "/v1/tables/tbl-1"
+	gated.one_shot = true
+	app.poll()
+	await wait_for(func() -> bool: return gated.paused, "poll paused")
+	auth.embedded = true
+	auth.init_data_value = ""
+	await app.reset_session()
+	assert_eq(app.screen_kind, "auth")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TELEGRAM_CREDENTIAL_MISSING)
+	assert_true(app.session.is_empty())
+	assert_true(app.table.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	gated.release()
+	await tree.process_frame
+	await tree.process_frame
+	assert_eq(app.screen_kind, "auth")
+	assert_true(app.table.is_empty())
+	assert_true(app.session.is_empty())
+	assert_eq(app.poll_error, "")

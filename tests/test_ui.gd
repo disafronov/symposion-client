@@ -796,6 +796,41 @@ func test_organizer_ui_close_failure_keeps_table_open_and_shows_notice() -> void
 	assert_not_null(_button(ui, "CloseTableButton"))
 
 
+func test_ui_reset_session_button_is_available_on_normal_and_error_screens() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var bridge: BrowserBridge = env.bridge
+	var auth = env.auth
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	var reset := _button(ui, "ResetSessionButton")
+	assert_not_null(reset)
+	assert_eq(reset.text, "Reset session")
+	assert_true(reset.custom_minimum_size.y >= 48.0)
+	await app.create_table()
+	assert_not_null(_button(ui, "ResetSessionButton"))
+
+	auth.result = ContractResult.failure(401, "unauthorized", "Invalid Telegram init data.")
+	_button(ui, "ResetSessionButton").pressed.emit()
+	await wait_for(func() -> bool: return app.screen_kind == "auth", "auth after reset")
+	assert_true(app.session.is_empty())
+	assert_true(app.table.is_empty())
+	assert_eq(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	assert_contains(_text(ui), "reopen")
+	assert_not_null(_button(ui, "ResetSessionButton"))
+
+	var fatal_env := _ui_env("/", "init-alice", "pt-alice", "Alice", {"serverUrl": 42})
+	var fatal_ui: ClientUI = fatal_env.ui
+	await fatal_env.app.start()
+	assert_not_null(_button(fatal_ui, "ResetSessionButton"))
+
+	var join_env := _ui_env("/join/missing", "init-bob", "pt-bob", "Bob")
+	var join_ui: ClientUI = join_env.ui
+	await join_env.app.start()
+	assert_not_null(_button(join_ui, "ResetSessionButton"))
+
+
 func _setup_ui_game(fake: Object) -> void:
 	var table_result: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
 	var table_id := str(table_result.data.get("table_id", ""))

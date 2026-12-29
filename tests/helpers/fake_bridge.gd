@@ -9,6 +9,7 @@ var init_data := ""
 var start_param := ""
 var qr_url := ""
 var qr_texts: Array[String] = []
+var telegram_available_value := false
 var storage: Dictionary = {}
 var push_paths: Array[String] = []
 var replace_paths: Array[String] = []
@@ -51,6 +52,10 @@ func consume_path_change() -> bool:
 
 func telegram_init_data() -> String:
 	return init_data
+
+
+func telegram_available() -> bool:
+	return telegram_available_value
 
 
 func telegram_start_param() -> String:
