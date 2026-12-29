@@ -35,7 +35,11 @@ func init_data() -> String:
 
 
 func launch_invite_token() -> String:
-	return ClientRouter.parse_start_param(_bridge.telegram_start_param())
+	return str(ClientRouter.parse_start_target(_bridge.telegram_start_param()).get("token", ""))
+
+
+func launch_invite_public_id() -> String:
+	return str(ClientRouter.parse_start_target(_bridge.telegram_start_param()).get("public_id", ""))
 
 
 func authenticate(init_data_value: String) -> ContractResult:

@@ -11,6 +11,7 @@ const GAME_STATUSES: Array[String] = ["open", "active", "completed", "cancelled"
 const GAME_TYPE_PATTERN := "^[a-z][a-z0-9_]*$"
 const RPS_GAME_TYPE := "rock_paper_scissors"
 const RPS_CHOICES: Array[String] = ["rock", "paper", "scissors"]
+const TABLE_NAME_MAX_LENGTH := 64
 
 
 static func _ok(value: Dictionary) -> Dictionary:
@@ -44,6 +45,23 @@ static func _is_game_type(value: Variant) -> bool:
 	var regex := RegEx.new()
 	regex.compile(GAME_TYPE_PATTERN)
 	return regex.search(String(value)) != null
+
+
+## Accepts the contract's editable table name: trimmed, 1-64 characters, no
+## control characters. Parentheses around the public id are presentation only.
+static func is_valid_table_name(value: Variant) -> bool:
+	if typeof(value) != TYPE_STRING:
+		return false
+	var text := String(value)
+	if text.length() < 1 or text.length() > TABLE_NAME_MAX_LENGTH:
+		return false
+	if text.strip_edges() != text:
+		return false
+	for index: int in text.length():
+		var code := text.unicode_at(index)
+		if code <= 0x1F or code == 0x7F:
+			return false
+	return true
 
 
 static func expect_auth_session(value: Variant) -> Dictionary:
@@ -123,10 +141,14 @@ static func expect_table_view(value: Variant) -> Dictionary:
 		return _invalid("table")
 	var record: Dictionary = value
 	var table_id := _id_field(record, "table_id")
+	var name_value: Variant = record.get("name")
+	var public_id := _id_field(record, "public_id")
 	var organizer_id := _id_field(record, "organizer_id")
 	var status: Variant = record.get("status")
 	if (
 		table_id == ""
+		or not is_valid_table_name(name_value)
+		or public_id == ""
 		or organizer_id == ""
 		or typeof(status) != TYPE_STRING
 		or not TABLE_STATUSES.has(status)
@@ -155,6 +177,8 @@ static func expect_table_view(value: Variant) -> Dictionary:
 	return _ok(
 		{
 			"table_id": table_id,
+			"name": String(name_value),
+			"public_id": public_id,
 			"status": String(status),
 			"organizer_id": organizer_id,
 			"members": members,

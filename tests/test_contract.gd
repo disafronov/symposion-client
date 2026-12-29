@@ -20,7 +20,7 @@ func test_client_full_three_player_reveal_flow() -> void:
 	var protocol_result: ContractResult = await alice.protocol()
 	assert_true(protocol_result.ok)
 	assert_eq(protocol_result.data.get("wire_version"), 1)
-	assert_eq(protocol_result.data.get("contract_version"), "1.0.0")
+	assert_eq(protocol_result.data.get("contract_version"), "1.1.0")
 	assert_eq(fake.requests[0].url, "https://server.test/v1/protocol")
 	assert_eq(fake.requests[0].method, "GET")
 	assert_eq(fake.requests[0].token, "")
@@ -28,6 +28,8 @@ func test_client_full_three_player_reveal_flow() -> void:
 	var table_result: ContractResult = await alice.create_table()
 	assert_true(table_result.ok)
 	assert_eq(table_result.data.get("table_id"), "tbl-1")
+	assert_eq(table_result.data.get("name"), "Table")
+	assert_eq(table_result.data.get("public_id"), "A7F2")
 	assert_eq(fake.requests[1].method, "POST")
 	assert_eq(fake.requests[1].url, "https://server.test/v1/tables")
 	assert_eq(fake.requests[1].token, "token-pt-alice")
@@ -97,6 +99,63 @@ func test_client_full_three_player_reveal_flow() -> void:
 	assert_eq((await alice.list_games("tbl-1")).data.games[0].status, "completed")
 
 
+func test_table_name_validation_and_rename() -> void:
+	var fake = FakeContract.new()
+	var organizer := _client(fake, "pt-alice")
+	var member := _client(fake, "pt-bob")
+	var created: ContractResult = await organizer.create_table()
+	assert_true(created.ok)
+	assert_eq(created.data.name, "Table")
+	assert_eq(created.data.public_id, "A7F2")
+	for invalid: Variant in ["", " ", " Table", "Table ", "a".repeat(65), "bad\tname", 42]:
+		assert_false(ContractValidate.is_valid_table_name(invalid))
+	for valid: Variant in ["A", "Table", "Friday Games", "a".repeat(64)]:
+		assert_true(ContractValidate.is_valid_table_name(valid))
+
+	var renamed: ContractResult = await organizer.rename_table("tbl-1", "Friday Games")
+	assert_true(renamed.ok)
+	assert_eq(renamed.data.name, "Friday Games")
+	assert_eq(renamed.data.public_id, "A7F2")
+	assert_eq(fake.requests[-1].method, "POST")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/rename")
+	assert_eq(fake.requests[-1].body, {"name": "Friday Games"})
+	var same_name: ContractResult = await organizer.rename_table("tbl-1", "Friday Games")
+	assert_true(same_name.ok)
+	assert_eq(same_name.data.name, "Friday Games")
+
+	var invalid_name: ContractResult = await organizer.rename_table("tbl-1", " Friday Games")
+	assert_false(invalid_name.ok)
+	assert_eq(invalid_name.status, 400)
+	assert_eq(invalid_name.code, "invalid_request")
+
+	var invitation: ContractResult = await organizer.create_invitation("tbl-1")
+	assert_true(invitation.ok)
+	assert_true((await member.accept_invitation(str(invitation.data.token))).ok)
+	var member_view: ContractResult = await member.get_table("tbl-1")
+	assert_eq(member_view.data.name, "Friday Games")
+	assert_eq(member_view.data.public_id, "A7F2")
+	var non_organizer: ContractResult = await member.rename_table("tbl-1", "Other")
+	assert_false(non_organizer.ok)
+	assert_eq(non_organizer.status, 403)
+	assert_eq(non_organizer.code, "not_organizer")
+
+	var anonymous := ContractClient.new(fake, "https://server.test")
+	var unauthenticated: ContractResult = await anonymous.rename_table("tbl-1", "Other")
+	assert_eq(unauthenticated.status, 401)
+	var missing: ContractResult = await organizer.rename_table("tbl-missing", "Other")
+	assert_eq(missing.status, 404)
+	var outsider := _client(fake, "pt-dave")
+	var not_member: ContractResult = await outsider.rename_table("tbl-1", "Other")
+	assert_eq(not_member.status, 403)
+	assert_eq(not_member.code, "not_a_member")
+
+	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
+	var closed: ContractResult = await organizer.rename_table("tbl-1", "Other")
+	assert_false(closed.ok)
+	assert_eq(closed.status, 409)
+	assert_eq(closed.reason, "table_closed")
+
+
 func test_client_encodes_path_identifiers() -> void:
 	var transport = ScriptedTransport.new()
 	transport.handler = func(
@@ -123,6 +182,8 @@ func test_client_encodes_path_identifiers() -> void:
 				200,
 				{
 					"table_id": "a/b",
+					"name": "Table",
+					"public_id": "A7F2",
 					"status": "open",
 					"organizer_id": "pt-alice",
 					"members": [{"participant_id": "pt-alice", "role": "organizer"}],
@@ -192,6 +253,8 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 		. expect_table_view(
 			{
 				"table_id": "tbl-1",
+				"name": "Friday Games",
+				"public_id": "A7F2",
 				"status": "open",
 				"organizer_id": "pt-alice",
 				"members": [{"participant_id": "pt-alice", "role": "organizer", "extra": true}],
@@ -201,6 +264,8 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 		)
 	)
 	assert_true(table.ok)
+	assert_eq(table.value.name, "Friday Games")
+	assert_eq(table.value.public_id, "A7F2")
 	assert_false(ContractValidate.expect_table_view({"table_id": "tbl-1", "status": "open"}).ok)
 	assert_false(
 		(
@@ -208,7 +273,59 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 			. expect_table_view(
 				{
 					"table_id": "tbl-1",
+					"name": "Table",
 					"status": "archived",
+					"organizer_id": "pt-alice",
+					"public_id": "A7F2",
+					"members": [{"participant_id": "pt-alice", "role": "organizer"}],
+					"current_game_id": null,
+				}
+			)
+			. ok
+		)
+	)
+	for invalid_name: Variant in ["", " Table", "Table ", "bad\tname", "a".repeat(65)]:
+		assert_false(
+			(
+				ContractValidate
+				. expect_table_view(
+					{
+						"table_id": "tbl-1",
+						"name": invalid_name,
+						"public_id": "A7F2",
+						"status": "open",
+						"organizer_id": "pt-alice",
+						"members": [{"participant_id": "pt-alice", "role": "organizer"}],
+						"current_game_id": null,
+					}
+				)
+				. ok
+			)
+		)
+	assert_false(
+		(
+			ContractValidate
+			. expect_table_view(
+				{
+					"table_id": "tbl-1",
+					"public_id": "A7F2",
+					"status": "open",
+					"organizer_id": "pt-alice",
+					"members": [{"participant_id": "pt-alice", "role": "organizer"}],
+					"current_game_id": null,
+				}
+			)
+			. ok
+		)
+	)
+	assert_false(
+		(
+			ContractValidate
+			. expect_table_view(
+				{
+					"table_id": "tbl-1",
+					"name": "Table",
+					"status": "open",
 					"organizer_id": "pt-alice",
 					"members": [{"participant_id": "pt-alice", "role": "organizer"}],
 					"current_game_id": null,

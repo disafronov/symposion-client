@@ -97,8 +97,8 @@ func test_home_ui_creates_table_and_renders_invite_qr() -> void:
 	await wait_for(func() -> bool: return app.invitation_token != "", "invitation token")
 	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
 	assert_not_null(link_input)
-	assert_eq(link_input.text, "https://client.test/join/invite-token-1")
-	assert_eq(env.bridge.qr_texts[-1], "https://client.test/join/invite-token-1")
+	assert_eq(link_input.text, "https://client.test/join/A7F2/invite-token-1")
+	assert_eq(env.bridge.qr_texts[-1], "https://client.test/join/A7F2/invite-token-1")
 	var qr := ui.find_child("InviteQR", true, false) as TextureRect
 	assert_not_null(qr)
 	assert_not_null(qr.texture)
@@ -118,7 +118,10 @@ func test_telegram_deep_link_invite_and_qr_target() -> void:
 	await app.start()
 	await app.create_table()
 	await app.create_invitation()
-	var expected := "https://t.me/symposion_bot/play?startapp=join_aW52aXRlLXRva2VuLTE"
+	var expected := (
+		"https://t.me/symposion_bot/play?startapp="
+		+ ClientRouter.invite_start_param("invite-token-1", "A7F2").uri_encode()
+	)
 	assert_eq(app.invite_url(), expected)
 	_button(ui, "InviteToggleButton").pressed.emit()
 	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
@@ -128,6 +131,54 @@ func test_telegram_deep_link_invite_and_qr_target() -> void:
 	var qr := ui.find_child("InviteQR", true, false) as TextureRect
 	assert_not_null(qr)
 	assert_not_null(qr.texture)
+
+
+func test_table_heading_renders_name_and_organizer_can_rename_it() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	var heading_text := _text(ui)
+	assert_contains(heading_text, "Table (A7F2)")
+	assert_not_contains(heading_text, "Table (Open)")
+	var name_input := ui.find_child("TableNameInput", true, false) as LineEdit
+	assert_not_null(name_input)
+	assert_eq(name_input.text, "Table")
+	var rename_button := _button(ui, "RenameTableButton")
+	assert_not_null(rename_button)
+	assert_true(rename_button.custom_minimum_size.y >= 48.0)
+
+	name_input.text = "Friday Games"
+	rename_button.pressed.emit()
+	await wait_for(
+		func() -> bool: return str(app.table.get("name", "")) == "Friday Games",
+		"renamed table",
+	)
+	assert_contains(_text(ui), "Friday Games (A7F2)")
+	assert_eq(app.table.get("public_id"), "A7F2")
+	name_input = ui.find_child("TableNameInput", true, false) as LineEdit
+	assert_not_null(name_input)
+	assert_eq(name_input.text, "Friday Games")
+
+	name_input.text = " Friday Games"
+	rename_button = _button(ui, "RenameTableButton")
+	rename_button.pressed.emit()
+	await wait_for(func() -> bool: return app.notice != "", "rename error notice")
+	assert_contains(_text(ui), "Friday Games (A7F2)")
+	assert_eq(app.table.get("name"), "Friday Games")
+
+	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
+	await app.poll()
+	var closed_title := ui.find_child("TableTitle", true, false) as Label
+	assert_not_null(closed_title)
+	assert_eq(closed_title.text, "Friday Games (A7F2)")
+	var closed_status := ui.find_child("TableClosedStatus", true, false) as Label
+	assert_not_null(closed_status)
+	assert_eq(closed_status.text, "Closed")
+	assert_null(_button(ui, "RenameTableButton"))
+	assert_null(ui.find_child("TableNameInput", true, false))
 
 
 func test_invite_section_toggles_and_persists_expanded_state_on_refresh() -> void:
@@ -347,6 +398,9 @@ func test_non_organizer_ui_hides_organizer_controls() -> void:
 	assert_null(_button(bob_ui, "StartGameButton"))
 	assert_null(_button(bob_ui, "CreateInviteButton"))
 	assert_null(_button(bob_ui, "CreateGameButton"))
+	assert_null(_button(bob_ui, "RenameTableButton"))
+	assert_null(bob_ui.find_child("TableNameInput", true, false))
+	assert_contains(_text(bob_ui), "Table (A7F2)")
 	assert_null(bob_ui.find_child("InviteLinkInput", true, false))
 	assert_not_null(_button(bob_ui, "ChoiceRock"))
 	assert_eq(bob_bridge.path, "/tables/tbl-1")
@@ -390,8 +444,16 @@ func test_closed_table_ui_hides_mutation_controls() -> void:
 	assert_null(_button(ui, "JoinGameButton"))
 	assert_null(_button(ui, "StartGameButton"))
 	assert_null(_button(ui, "RevealGameButton"))
+	assert_null(_button(ui, "RenameTableButton"))
+	assert_null(ui.find_child("TableNameInput", true, false))
 	assert_null(_button(ui, "LeaveTableButton"))
 	assert_null(_button(ui, "CloseTableButton"))
+	var table_title := ui.find_child("TableTitle", true, false) as Label
+	assert_not_null(table_title)
+	assert_eq(table_title.text, "Table (A7F2)")
+	var closed_status := ui.find_child("TableClosedStatus", true, false) as Label
+	assert_not_null(closed_status)
+	assert_eq(closed_status.text, "Closed")
 	var text := _text(ui)
 	assert_contains(text, "Closed")
 	assert_contains(text, "This table is closed.")
@@ -431,6 +493,16 @@ func test_ui_auth_fatal_and_join_error_screens() -> void:
 	back.pressed.emit()
 	await wait_for(func() -> bool: return join_app.screen_kind == "home", "home after back")
 	assert_not_null(_button(join_ui, "CreateTableButton"))
+
+	var public_join_env := _ui_env("/join/A7F2/missing", "init-bob", "pt-bob", "Bob")
+	var public_join_app: SymposionApp = public_join_env.app
+	var public_join_ui: ClientUI = public_join_env.ui
+	await public_join_app.start()
+	assert_eq(public_join_app.screen_kind, "join_error")
+	assert_eq(public_join_app.screen_title, "A7F2")
+	var public_join_text := _text(public_join_ui)
+	assert_contains(public_join_text, "Invite: A7F2")
+	assert_not_contains(public_join_text, "missing")
 
 
 func test_organizer_observer_ui_can_reveal_but_not_choose() -> void:

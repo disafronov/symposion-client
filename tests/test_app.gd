@@ -7,7 +7,7 @@ const FakeAuth = preload("res://tests/helpers/fake_auth.gd")
 
 func _make_app(
 	wire_version: int = 1,
-	contract_version: String = "1.0.0",
+	contract_version: String = "1.1.0",
 	game_types: Array = ["rock_paper_scissors"],
 	init_data: String = "init-alice",
 	auth_result: ContractResult = null
@@ -118,7 +118,7 @@ func test_authenticates_with_channel_and_shows_home() -> void:
 
 
 func test_prompts_auth_without_session_or_init_data() -> void:
-	var env := _make_app(1, "1.0.0", ["rock_paper_scissors"], "")
+	var env := _make_app(1, "1.1.0", ["rock_paper_scissors"], "")
 	var app: SymposionApp = env.app
 	var auth = env.auth
 	await app.start()
@@ -132,7 +132,7 @@ func test_prompts_auth_without_session_or_init_data() -> void:
 func test_reports_invalid_telegram_credential() -> void:
 	var env := _make_app(
 		1,
-		"1.0.0",
+		"1.1.0",
 		["rock_paper_scissors"],
 		"init-unknown",
 		ContractResult.failure(401, "unauthorized", "Invalid Telegram init data."),
@@ -157,7 +157,7 @@ func test_rejects_incompatible_protocol_and_missing_rps() -> void:
 	assert_eq(incompatible_fake.requests.size(), 1)
 	assert_eq(incompatible_fake.requests[0].url, "https://server.test/v1/protocol")
 
-	var missing_env := _make_app(1, "1.0.0", ["chess"])
+	var missing_env := _make_app(1, "1.1.0", ["chess"])
 	var missing_app: SymposionApp = missing_env.app
 	await missing_app.start()
 	assert_eq(missing_app.screen_kind, "fatal")
@@ -204,6 +204,8 @@ func test_create_table_invite_three_players_reveal_and_repeat() -> void:
 	await app.create_table()
 	assert_eq(app.screen_kind, "table")
 	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(app.table.get("name"), "Table")
+	assert_eq(app.table.get("public_id"), "A7F2")
 	assert_eq(bridge.path, "/tables/tbl-1")
 	assert_eq(bridge.push_paths, ["/tables/tbl-1"])
 	assert_true(app.invitation_token.is_empty())
@@ -211,7 +213,7 @@ func test_create_table_invite_three_players_reveal_and_repeat() -> void:
 
 	await app.create_invitation()
 	assert_eq(app.invitation_token, "invite-token-1")
-	assert_eq(app.invite_url(), "https://client.test/join/invite-token-1")
+	assert_eq(app.invite_url(), "https://client.test/join/A7F2/invite-token-1")
 	assert_eq(fake.requests[-1].body, null)
 
 	await app.create_game("rock_paper_scissors")
@@ -311,6 +313,50 @@ func test_create_table_invite_three_players_reveal_and_repeat() -> void:
 	assert_eq(bridge.path, "/tables/tbl-1")
 
 
+func test_organizer_renames_table_and_members_see_it_on_refresh() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+
+	var bob_env := _bob_app(fake, "/join/A7F2/invite-token-1")
+	var bob_app: SymposionApp = bob_env.app
+	await bob_app.start()
+	assert_eq(app.table.get("name"), "Table")
+	assert_eq(app.table.get("public_id"), "A7F2")
+	assert_eq(bob_app.table.get("name"), "Table")
+
+	await app.rename_table("Friday Games")
+	assert_eq(app.table.get("name"), "Friday Games")
+	assert_eq(app.table.get("public_id"), "A7F2")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/rename")
+	assert_eq(fake.requests[-1].body, {"name": "Friday Games"})
+	assert_eq(app.invite_url(), "https://client.test/join/A7F2/invite-token-1")
+
+	await bob_app.poll()
+	assert_eq(bob_app.table.get("name"), "Friday Games")
+	assert_eq(bob_app.table.get("public_id"), "A7F2")
+
+	await app.rename_table(" Friday Games")
+	assert_eq(app.table.get("name"), "Friday Games")
+	assert_ne(app.notice, "")
+
+	var request_count: int = fake.requests.size()
+	await bob_app.rename_table("Hacked")
+	assert_eq(fake.requests.size(), request_count)
+	assert_eq(bob_app.table.get("name"), "Friday Games")
+
+	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
+	await app.poll()
+	assert_eq(app.table.get("status"), "closed")
+	request_count = fake.requests.size()
+	await app.rename_table("Closed rename")
+	assert_eq(fake.requests.size(), request_count)
+	assert_eq(app.table.get("name"), "Friday Games")
+
+
 func test_join_via_link_and_home_form() -> void:
 	var setup_env := _make_app()
 	var setup_app: SymposionApp = setup_env.app
@@ -319,7 +365,7 @@ func test_join_via_link_and_home_form() -> void:
 	await setup_app.create_table()
 	await setup_app.create_invitation()
 
-	var bob_env := _bob_app(fake, "/join/invite-token-1")
+	var bob_env := _bob_app(fake, "/join/A7F2/invite-token-1")
 	var bob_app: SymposionApp = bob_env.app
 	var bob_bridge: BrowserBridge = bob_env.bridge
 	await bob_app.start()
@@ -329,6 +375,12 @@ func test_join_via_link_and_home_form() -> void:
 	assert_eq(bob_bridge.replace_paths, ["/tables/tbl-1"])
 	assert_true(bob_app.invitation_token.is_empty())
 	assert_eq(bob_app.table.get("members").size(), 2)
+
+	var legacy_env := _bob_app(fake, "/join/invite-token-1")
+	var legacy_app: SymposionApp = legacy_env.app
+	await legacy_app.start()
+	assert_eq(legacy_app.screen_kind, "table")
+	assert_eq(legacy_app.table.get("table_id"), "tbl-1")
 
 	var form_env := _bob_app(fake, "/")
 	# Bob is already a member, and accepting again is idempotent.
@@ -344,6 +396,11 @@ func test_join_via_link_and_home_form() -> void:
 	assert_eq(form_app.screen_kind, "table")
 	assert_eq(form_bridge.path, "/tables/tbl-1")
 	assert_true(form_bridge.push_paths.has("/join/invite-token-1"))
+	await form_app.navigate_home()
+	await form_app.enter_invite_code("https://client.test/join/A7F2/invite-token-1")
+	assert_eq(form_app.screen_kind, "table")
+	assert_eq(form_bridge.path, "/tables/tbl-1")
+	assert_true(form_bridge.push_paths.has("/join/A7F2/invite-token-1"))
 
 
 func test_telegram_launch_invite_joins_cold_start_once() -> void:
@@ -354,7 +411,9 @@ func test_telegram_launch_invite_joins_cold_start_once() -> void:
 	await setup_app.create_table()
 	await setup_app.create_invitation()
 
-	var bridge := _bob_telegram_bridge("/", ClientRouter.invite_start_param("invite-token-1"))
+	var bridge := _bob_telegram_bridge(
+		"/", ClientRouter.invite_start_param("invite-token-1", "A7F2")
+	)
 	var app := SymposionApp.new(bridge, fake)
 	await app.start()
 	assert_eq(app.screen_kind, "table")
@@ -411,6 +470,21 @@ func test_invalid_telegram_launch_invite_is_ignored() -> void:
 	assert_eq(app.screen_kind, "home")
 	assert_eq(bridge.path, "/")
 	assert_eq(_accept_request_count(fake), 0)
+
+
+func test_telegram_launch_error_displays_public_id_not_token() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	await app.start()
+	var bridge := _bob_telegram_bridge(
+		"/", ClientRouter.invite_start_param("missing-token", "A7F2")
+	)
+	var bob_app := SymposionApp.new(bridge, fake)
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "join_error")
+	assert_eq(bob_app.screen_title, "A7F2")
+	assert_false(bob_app.screen_message.contains("missing-token"))
 
 
 func test_join_error_and_navigation_home() -> void:
@@ -565,7 +639,7 @@ func test_conflict_reasons_poll_errors_and_refresh() -> void:
 
 
 func test_start_and_repeat_guards_and_supported_games() -> void:
-	var env := _make_app(1, "1.0.0", ["rock_paper_scissors", "future_game"])
+	var env := _make_app(1, "1.1.0", ["rock_paper_scissors", "future_game"])
 	var app: SymposionApp = env.app
 	var fake = env.fake
 	await app.start()

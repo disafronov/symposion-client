@@ -30,6 +30,7 @@ var busy := false
 
 var _polling := false
 var _launch_invite_token := ""
+var _launch_invite_public_id := ""
 var _launch_token_loaded := false
 
 
@@ -77,30 +78,33 @@ func resolve_route() -> void:
 		_set_auth("")
 		return
 	var launch_token := _launch_invite_token
+	var launch_public_id := _launch_invite_public_id
 	_launch_invite_token = ""
+	_launch_invite_public_id = ""
 	var route := ClientRouter.parse_route(bridge.current_path())
 	var route_name := str(route.get("name", "not_found"))
 	if route_name == "home" and launch_token != "":
-		await _join_table(launch_token)
+		await _join_table(launch_token, launch_public_id)
 		return
 	match route_name:
 		"home":
 			_set_screen("home", "", "")
 		"join":
-			await _join_table(str(route.get("code", "")))
+			await _join_table(str(route.get("code", "")), str(route.get("public_id", "")))
 		"table":
 			await _load_table(str(route.get("id", "")))
 		_:
 			_set_screen("not_found", "", "")
 
 
-func _join_table(token: String) -> void:
-	_set_screen("joining", token, "")
+func _join_table(token: String, public_id: String = "") -> void:
+	var display := public_id if public_id != "" else token
+	_set_screen("joining", display, "")
 	var result: ContractResult = await client.accept_invitation(token)
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
-		_set_screen("join_error", token, _error_message(result))
+		_set_screen("join_error", display, _error_message(result))
 		return
 	var table_id := str(result.data.get("table_id", ""))
 	bridge.replace_path(ClientRouter.table_path(table_id))
@@ -173,14 +177,15 @@ func create_table() -> void:
 
 
 func enter_invite_code(input: String) -> void:
-	var code := ClientRouter.extract_invite_code(input)
+	var target := ClientRouter.extract_invite_target(input)
+	var code := str(target.get("code", ""))
 	if code == "":
 		invite_value = input
 		_set_screen("home", "", "Enter a valid invite link or code.")
 		return
 	invite_value = ""
 	notice = ""
-	bridge.push_path(ClientRouter.invite_path(code))
+	bridge.push_path(ClientRouter.invite_path(code, str(target.get("public_id", ""))))
 	await resolve_route()
 
 
@@ -276,6 +281,30 @@ func create_invitation() -> void:
 	if table.is_empty() or str(table.get("table_id", "")) != table_id:
 		return
 	invitation_token = str(result.data.get("token", ""))
+	notice = ""
+	emit_signal("changed")
+
+
+func rename_table(table_name: String) -> void:
+	if busy or table.is_empty() or not _is_organizer() or str(table.get("status", "")) != "open":
+		return
+	busy = true
+	notice = ""
+	emit_signal("changed")
+	var table_id := str(table.get("table_id", ""))
+	var result: ContractResult = await client.rename_table(table_id, table_name)
+	busy = false
+	if not result.ok:
+		if _handle_unauthorized(result):
+			return
+		if result.status == 409:
+			await _refresh_table_quietly(table_id)
+		notice = _error_message(result)
+		emit_signal("changed")
+		return
+	if table.is_empty() or str(table.get("table_id", "")) != table_id:
+		return
+	table = result.data
 	notice = ""
 	emit_signal("changed")
 
@@ -448,7 +477,15 @@ func _error_message(result: ContractResult) -> String:
 func invite_url() -> String:
 	if invitation_token == "":
 		return ""
-	return ClientConfig.build_invite_url(bridge.origin(), invitation_token, config.telegram_app_url)
+	return (
+		ClientConfig
+		. build_invite_url(
+			bridge.origin(),
+			invitation_token,
+			config.telegram_app_url,
+			str(table.get("public_id", "")),
+		)
+	)
 
 
 func self_participant_id() -> String:
@@ -491,6 +528,7 @@ func _boot() -> void:
 	auth_channel.activate()
 	if not _launch_token_loaded:
 		_launch_invite_token = auth_channel.launch_invite_token()
+		_launch_invite_public_id = auth_channel.launch_invite_public_id()
 		_launch_token_loaded = true
 	session = SessionStore.load_session(bridge)
 	client.set_token(str(session.get("access_token", "")))

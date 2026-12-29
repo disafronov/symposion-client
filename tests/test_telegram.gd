@@ -64,12 +64,19 @@ func test_telegram_adapter_parses_start_param() -> void:
 	var fake = FakeContract.new()
 	var adapter := TelegramIntegration.new(bridge, fake, "https://server.test")
 	assert_eq(adapter.launch_invite_token(), "")
+	assert_eq(adapter.launch_invite_public_id(), "")
 	bridge.start_param = ClientRouter.invite_start_param("invite-token-1")
 	assert_eq(adapter.launch_invite_token(), "invite-token-1")
+	assert_eq(adapter.launch_invite_public_id(), "")
+	bridge.start_param = ClientRouter.invite_start_param("invite-token-1", "A7F2")
+	assert_eq(adapter.launch_invite_token(), "invite-token-1")
+	assert_eq(adapter.launch_invite_public_id(), "A7F2")
 	bridge.start_param = "other_aW52aXRlLXRva2VuLTE"
 	assert_eq(adapter.launch_invite_token(), "")
+	assert_eq(adapter.launch_invite_public_id(), "")
 	bridge.start_param = "join_not valid"
 	assert_eq(adapter.launch_invite_token(), "")
+	assert_eq(adapter.launch_invite_public_id(), "")
 
 
 func test_qr_provider_renders_png_texture_and_caches() -> void:
