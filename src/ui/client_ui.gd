@@ -314,6 +314,7 @@ func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_clos
 
 	var game_type := str(game.get("game_type", ""))
 	var status := str(game.get("status", ""))
+	var is_rps := game_type == ContractProtocol.RPS_GAME_TYPE
 	_add_heading(
 		card,
 		(
@@ -333,22 +334,18 @@ func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_clos
 				continue
 			var player: Dictionary = player_value
 			var player_id := str(player.get("participant_id", ""))
-			var label := _add_label(
-				card,
-				(
-					"%s - %s"
-					% [
-						_member_label(player_id, me),
-						_player_status(player, game, me),
-					]
-				),
-				COLOR_INK,
-			)
+			var player_text := _member_label(player_id, me)
+			if is_rps:
+				var player_status := _player_status(player, game, me)
+				if player_status != "":
+					player_text += " - %s" % player_status
+			var label := _add_label(card, player_text, COLOR_INK)
 			label.name = "Player_%s" % player_id
 
-	var supported := game_type == ContractProtocol.RPS_GAME_TYPE
-	if not supported:
+	if not is_rps:
 		_add_label(card, "This client does not support game type %s." % game_type, COLOR_MUTED)
+		if app.notice != "":
+			_add_notice(card, app.notice, true)
 		return
 
 	match status:
@@ -356,10 +353,12 @@ func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_clos
 			_render_open_game(card, game, is_organizer, is_closed)
 		"active":
 			_render_active_game(card, game, is_organizer)
-		"revealed":
+		"completed":
 			_render_terminal_game(card, is_organizer, is_closed, "All choices revealed.")
 		"cancelled":
 			_render_terminal_game(card, is_organizer, is_closed, "Game cancelled.")
+		_:
+			_add_label(card, "This game state is not supported by this client.", COLOR_MUTED)
 
 	if app.notice != "":
 		_add_notice(card, app.notice, true)
@@ -489,7 +488,7 @@ func _player_status(player: Dictionary, game: Dictionary, me: String) -> String:
 					status = "Choosing..."
 			else:
 				status = "Ready" if submitted else "Choosing..."
-		"revealed":
+		"completed":
 			status = ContractProtocol.choice_label(choice) if has_choice else "No choice"
 		"cancelled":
 			if is_self and has_choice:

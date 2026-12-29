@@ -61,7 +61,10 @@ func test_client_full_three_player_reveal_flow() -> void:
 
 	var alice_choice: ContractResult = await alice.submit_choice("tbl-1", "game-1", "paper")
 	assert_true(alice_choice.ok)
-	assert_eq(fake.requests[-1].body, {"action": "choose", "choice": "paper"})
+	assert_eq(
+		fake.requests[-1].body,
+		{"game_type": "rock_paper_scissors", "action": "choose", "choice": "paper"},
+	)
 	assert_eq(alice_choice.data.you.role, "player")
 	assert_eq(alice_choice.data.players[0].choice, "paper")
 	assert_null(alice_choice.data.players[1].choice)
@@ -84,14 +87,14 @@ func test_client_full_three_player_reveal_flow() -> void:
 	assert_null(all_submitted.data.players[1].choice)
 	assert_null(all_submitted.data.players[2].choice)
 
-	var revealed: ContractResult = await alice.reveal_game("tbl-1", "game-1")
-	assert_true(revealed.ok)
-	assert_eq(revealed.data.status, "revealed")
-	assert_false(revealed.data.has("result"))
-	assert_eq(revealed.data.players[0].choice, "paper")
-	assert_eq(revealed.data.players[1].choice, "rock")
-	assert_eq(revealed.data.players[2].choice, "scissors")
-	assert_eq((await alice.list_games("tbl-1")).data.games[0].status, "revealed")
+	var completed: ContractResult = await alice.reveal_game("tbl-1", "game-1")
+	assert_true(completed.ok)
+	assert_eq(completed.data.status, "completed")
+	assert_false(completed.data.has("result"))
+	assert_eq(completed.data.players[0].choice, "paper")
+	assert_eq(completed.data.players[1].choice, "rock")
+	assert_eq(completed.data.players[2].choice, "scissors")
+	assert_eq((await alice.list_games("tbl-1")).data.games[0].status, "completed")
 
 
 func test_client_encodes_path_identifiers() -> void:
@@ -222,7 +225,7 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 				"game_id": "game-1",
 				"table_id": "tbl-1",
 				"game_type": "rock_paper_scissors",
-				"status": "revealed",
+				"status": "completed",
 				"you": {"participant_id": "pt-alice", "role": "player"},
 				"players":
 				[
@@ -236,6 +239,22 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 	)
 	assert_true(game.ok)
 	assert_false(game.value.has("result"))
+	assert_false(
+		(
+			ContractValidate
+			. expect_game_view(
+				{
+					"game_id": "game-1",
+					"table_id": "tbl-1",
+					"game_type": "rock_paper_scissors",
+					"status": "revealed",
+					"you": {"participant_id": "pt-alice", "role": "player"},
+					"players": [],
+				}
+			)
+			. ok
+		)
+	)
 	assert_false(
 		(
 			ContractValidate
@@ -268,6 +287,91 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 			. ok
 		)
 	)
+	assert_false(
+		(
+			ContractValidate
+			. expect_game_view(
+				{
+					"game_id": "game-1",
+					"table_id": "tbl-1",
+					"game_type": "rock_paper_scissors",
+					"status": "active",
+					"you": {"participant_id": "pt-alice", "role": "player"},
+					"players": [{"participant_id": "pt-alice", "submitted": true}],
+				}
+			)
+			. ok
+		)
+	)
+	assert_false(
+		(
+			ContractValidate
+			. expect_game_view(
+				{
+					"game_id": "game-1",
+					"table_id": "tbl-1",
+					"game_type": "rock_paper_scissors",
+					"status": "active",
+					"you": {"participant_id": "pt-alice", "role": "player"},
+					"players":
+					[{"participant_id": "pt-alice", "submitted": true, "choice": "lizard"}],
+				}
+			)
+			. ok
+		)
+	)
+
+	var generic := (
+		ContractValidate
+		. expect_game_view(
+			{
+				"game_id": "game-2",
+				"table_id": "tbl-1",
+				"game_type": "future_game",
+				"status": "active",
+				"you": {"participant_id": "pt-alice", "role": "player"},
+				"players":
+				[{"participant_id": "pt-alice", "future_state": 1}, {"participant_id": "pt-bob"}],
+				"future_field": true,
+			}
+		)
+	)
+	assert_true(generic.ok)
+	assert_eq(generic.value.players[0], {"participant_id": "pt-alice"})
+	assert_false(generic.value.players[0].has("submitted"))
+	assert_false(generic.value.players[0].has("choice"))
+	assert_false(
+		(
+			ContractValidate
+			. expect_game_view(
+				{
+					"game_id": "game-2",
+					"table_id": "tbl-1",
+					"game_type": "Bad-Type",
+					"status": "active",
+					"you": {"participant_id": "pt-alice", "role": "player"},
+					"players": [],
+				}
+			)
+			. ok
+		)
+	)
+	assert_false(
+		(
+			ContractValidate
+			. expect_rps_game_view(
+				{
+					"game_id": "game-2",
+					"table_id": "tbl-1",
+					"game_type": "future_game",
+					"status": "active",
+					"you": {"participant_id": "pt-alice", "role": "player"},
+					"players": [],
+				}
+			)
+			. ok
+		)
+	)
 
 	var protocol := ContractValidate.expect_protocol_info(
 		{"wire_version": 1.0, "contract_version": "1.0.0", "game_types": ["rock_paper_scissors"]}
@@ -293,7 +397,7 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 					{
 						"game_id": "game-1",
 						"game_type": "rock_paper_scissors",
-						"status": "revealed",
+						"status": "completed",
 						"player_ids": ["pt-alice", "pt-bob"],
 						"extra": true,
 					}
@@ -327,8 +431,75 @@ func test_http_error_envelope_parsing() -> void:
 	assert_eq(conflict.reason, "choice_locked")
 	assert_eq(conflict.message, "The player already submitted a different choice.")
 
+	var unknown_conflict := (
+		HttpRequestTransport
+		. _failure_from_envelope(
+			409,
+			{
+				"error":
+				{
+					"code": "conflict",
+					"message": "A future conflict happened.",
+					"details": {"reason": "future_reason", "extra": true},
+				},
+			},
+		)
+	)
+	assert_eq(unknown_conflict.code, "conflict")
+	assert_eq(unknown_conflict.reason, "future_reason")
+	assert_eq(
+		ContractProtocol.conflict_message(unknown_conflict.reason, unknown_conflict.message),
+		"A future conflict happened.",
+	)
+	var unknown_code := HttpRequestTransport._failure_from_envelope(
+		400, {"error": {"code": "future_error", "message": "A future error happened."}}
+	)
+	assert_eq(unknown_code.status, 400)
+	assert_eq(unknown_code.code, "future_error")
+	assert_eq(unknown_code.message, "A future error happened.")
 	var gateway := HttpRequestTransport._failure_from_envelope(502, null)
 	assert_eq(gateway.status, 502)
 	assert_eq(gateway.code, "http_error")
 	var unauthorized := HttpRequestTransport._failure_from_envelope(401, null)
 	assert_eq(unauthorized.code, "unauthenticated")
+
+
+func test_organizer_table_authority_is_independent_of_game_role() -> void:
+	var fake = FakeContract.new()
+	var organizer := _client(fake, "pt-alice")
+	var bob := _client(fake, "pt-bob")
+	var carol := _client(fake, "pt-carol")
+	await organizer.create_table()
+	await organizer.create_invitation("tbl-1")
+	await bob.accept_invitation("invite-token-1")
+	await carol.accept_invitation("invite-token-1")
+	var opened: ContractResult = await organizer.create_game("tbl-1", "rock_paper_scissors")
+	assert_eq(opened.data.you.role, "observer")
+	await bob.join_game("tbl-1", "game-1")
+	await carol.join_game("tbl-1", "game-1")
+	var started: ContractResult = await organizer.start_game("tbl-1", "game-1")
+	assert_eq(started.data.you.role, "observer")
+	assert_eq(started.data.status, "active")
+
+	var observer_action: ContractResult = await organizer.submit_choice("tbl-1", "game-1", "rock")
+	assert_false(observer_action.ok)
+	assert_eq(observer_action.status, 403)
+	assert_eq(observer_action.code, "not_a_player")
+
+	assert_true((await bob.submit_choice("tbl-1", "game-1", "paper")).ok)
+	assert_true((await carol.submit_choice("tbl-1", "game-1", "scissors")).ok)
+	var observer_view: ContractResult = await organizer.get_game("tbl-1", "game-1")
+	assert_eq(observer_view.data.status, "active")
+	assert_null(observer_view.data.players[0].choice)
+	assert_null(observer_view.data.players[1].choice)
+
+	var unauthorized_reveal: ContractResult = await bob.reveal_game("tbl-1", "game-1")
+	assert_false(unauthorized_reveal.ok)
+	assert_eq(unauthorized_reveal.status, 403)
+	assert_eq(unauthorized_reveal.code, "not_organizer")
+
+	var revealed: ContractResult = await organizer.reveal_game("tbl-1", "game-1")
+	assert_true(revealed.ok)
+	assert_eq(revealed.data.status, "completed")
+	assert_eq(revealed.data.players[0].choice, "paper")
+	assert_eq(revealed.data.players[1].choice, "scissors")

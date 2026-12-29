@@ -101,7 +101,9 @@ func test_protocol_labels_and_conflicts() -> void:
 	assert_eq(ContractProtocol.choice_label("lizard"), "Lizard")
 	assert_eq(ContractProtocol.choice_label(null), "")
 	assert_eq(ContractProtocol.game_type_label("rock_paper_scissors"), "Rock Paper Scissors")
-	assert_eq(ContractProtocol.game_status_label("revealed"), "Revealed")
+	assert_eq(ContractProtocol.game_type_label("future_game"), "future_game")
+	assert_eq(ContractProtocol.game_status_label("completed"), "Completed")
+	assert_eq(ContractProtocol.game_status_label("future_status"), "future_status")
 	assert_eq(
 		ContractProtocol.conflict_message("not_all_submitted", "fallback"),
 		"Every player must submit a choice before the organiser can reveal them.",

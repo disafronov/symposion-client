@@ -295,6 +295,7 @@ func reveal_game() -> void:
 		or table.is_empty()
 		or game.is_empty()
 		or not _is_organizer()
+		or str(game.get("game_type", "")) != ContractProtocol.RPS_GAME_TYPE
 		or str(game.get("status", "")) != "active"
 	):
 		return
@@ -323,6 +324,7 @@ func choose(choice: String) -> void:
 		busy
 		or table.is_empty()
 		or game.is_empty()
+		or str(game.get("game_type", "")) != ContractProtocol.RPS_GAME_TYPE
 		or str(game.get("status", "")) != "active"
 		or str(game.get("you", {}).get("role", "")) != "player"
 	):

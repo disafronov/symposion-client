@@ -282,7 +282,11 @@ func test_create_table_invite_three_players_reveal_and_repeat() -> void:
 				"POST",
 				"/v1/tables/tbl-1/games/game-1/actions",
 				fake.token_for(str(entry[0])),
-				{"action": "choose", "choice": str(entry[1])},
+				{
+					"game_type": "rock_paper_scissors",
+					"action": "choose",
+					"choice": str(entry[1]),
+				},
 			)
 		)
 		assert_true(submitted.ok)
@@ -297,7 +301,7 @@ func test_create_table_invite_three_players_reveal_and_repeat() -> void:
 	assert_eq(app.game.get("players")[2].get("choice"), null)
 
 	await app.reveal_game()
-	assert_eq(app.game.get("status"), "revealed")
+	assert_eq(app.game.get("status"), "completed")
 	assert_eq(app.game.get("players")[0].get("choice"), "paper")
 	assert_eq(app.game.get("players")[1].get("choice"), "rock")
 	assert_eq(app.game.get("players")[2].get("choice"), "scissors")
@@ -366,7 +370,7 @@ func test_join_error_and_navigation_home() -> void:
 	assert_eq(bob_bridge.path, "/")
 
 
-func test_reconnect_loads_revealed_history_and_invitation() -> void:
+func test_reconnect_loads_completed_history_and_invitation() -> void:
 	var env := _make_app()
 	var fake = env.fake
 	var ids := _setup_game(fake, ["pt-alice", "pt-bob", "pt-carol"], ["pt-dave"])
@@ -377,7 +381,7 @@ func test_reconnect_loads_revealed_history_and_invitation() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-alice"),
-			{"action": "choose", "choice": "paper"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "paper"},
 		)
 	)
 	(
@@ -386,7 +390,7 @@ func test_reconnect_loads_revealed_history_and_invitation() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-bob"),
-			{"action": "choose", "choice": "rock"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "rock"},
 		)
 	)
 	(
@@ -395,7 +399,7 @@ func test_reconnect_loads_revealed_history_and_invitation() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-carol"),
-			{"action": "choose", "choice": "scissors"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "scissors"},
 		)
 	)
 	(
@@ -428,7 +432,7 @@ func test_reconnect_loads_revealed_history_and_invitation() -> void:
 	var app := SymposionApp.new(bridge, fake, auth)
 	await app.start()
 	assert_eq(app.screen_kind, "table")
-	assert_eq(app.game.get("status"), "revealed")
+	assert_eq(app.game.get("status"), "completed")
 	assert_eq(app.game.get("players")[0].get("choice"), "paper")
 	assert_eq(app.game.get("players")[1].get("choice"), "rock")
 	assert_eq(app.game.get("players")[2].get("choice"), "scissors")
@@ -471,7 +475,7 @@ func test_conflict_reasons_poll_errors_and_refresh() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-alice"),
-			{"action": "choose", "choice": "rock"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "rock"},
 		)
 	)
 	bridge.path = "/tables/tbl-1"

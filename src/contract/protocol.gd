@@ -7,7 +7,7 @@ const WIRE_VERSION := 1
 const PINNED_CONTRACT_RELEASE := "1.0.0"
 const RPS_GAME_TYPE := "rock_paper_scissors"
 const RPS_CHOICES: Array[String] = ["rock", "paper", "scissors"]
-const GAME_STATUSES: Array[String] = ["open", "active", "revealed", "cancelled"]
+const GAME_STATUSES: Array[String] = ["open", "active", "completed", "cancelled"]
 
 const CONFLICT_MESSAGES := {
 	"table_closed": "This table is closed.",
@@ -101,8 +101,8 @@ static func game_status_label(status: String) -> String:
 			return "Waiting for players"
 		"active":
 			return "In progress"
-		"revealed":
-			return "Revealed"
+		"completed":
+			return "Completed"
 		"cancelled":
 			return "Cancelled"
 		_:

@@ -163,7 +163,7 @@ func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-bob"),
-			{"action": "choose", "choice": "rock"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "rock"},
 		)
 	)
 	await app.poll()
@@ -175,14 +175,14 @@ func test_active_game_ui_has_three_choices_and_explicit_reveal() -> void:
 
 	_button(ui, "RevealGameButton").pressed.emit()
 	await wait_for(
-		func() -> bool: return str(app.game.get("status", "")) == "revealed", "revealed game"
+		func() -> bool: return str(app.game.get("status", "")) == "completed", "completed game"
 	)
 	var revealed_bob := ui.find_child("Player_pt-bob", true, false) as Label
 	assert_not_null(revealed_bob)
 	assert_eq(revealed_bob.text, "pt-bob - Rock")
 	var revealed_text := _text(ui)
 	assert_contains(revealed_text, "All choices revealed.")
-	assert_contains(revealed_text, "Revealed")
+	assert_contains(revealed_text, "Completed")
 	assert_not_contains(revealed_text, "You win")
 	assert_not_contains(revealed_text, "You lose")
 	assert_not_contains(revealed_text, "Winner")
@@ -249,12 +249,12 @@ func test_non_organizer_ui_hides_organizer_controls() -> void:
 			"POST",
 			"/v1/tables/tbl-1/games/game-1/actions",
 			fake.token_for("pt-alice"),
-			{"action": "choose", "choice": "paper"},
+			{"game_type": "rock_paper_scissors", "action": "choose", "choice": "paper"},
 		)
 	)
 	fake.api("POST", "/v1/tables/tbl-1/games/game-1/reveal", fake.token_for("pt-alice"))
 	await bob_app.poll()
-	assert_eq(bob_app.game.get("status"), "revealed")
+	assert_eq(bob_app.game.get("status"), "completed")
 	var revealed_text := _text(bob_ui)
 	assert_contains(revealed_text, "All choices revealed.")
 	assert_contains((bob_ui.find_child("Player_pt-alice", true, false) as Label).text, "Paper")
@@ -320,3 +320,110 @@ func test_ui_auth_fatal_and_join_error_screens() -> void:
 	back.pressed.emit()
 	await wait_for(func() -> bool: return join_app.screen_kind == "home", "home after back")
 	assert_not_null(_button(join_ui, "CreateTableButton"))
+
+
+func test_organizer_observer_ui_can_reveal_but_not_choose() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	await app.create_game("rock_paper_scissors")
+	assert_eq(app.game.get("you").get("role"), "observer")
+	for user_id: String in ["pt-bob", "pt-carol"]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/invitations/accept",
+				fake.token_for(user_id),
+				{"token": "invite-token-1"},
+			)
+		)
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/tables/tbl-1/games/game-1/players",
+				fake.token_for(user_id),
+			)
+		)
+	await app.poll()
+	await app.start_game()
+	assert_eq(app.game.get("status"), "active")
+	assert_null(_button(ui, "ChoiceRock"))
+	assert_null(_button(ui, "ChoicePaper"))
+	assert_null(_button(ui, "ChoiceScissors"))
+	assert_not_null(_button(ui, "RevealGameButton"))
+	assert_contains(_text(ui), "You are observing this game.")
+
+	var request_count: int = fake.requests.size()
+	await app.choose("rock")
+	assert_eq(fake.requests.size(), request_count)
+	assert_eq(app.game.get("status"), "active")
+
+	for entry: Array in [["pt-bob", "paper"], ["pt-carol", "scissors"]]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/tables/tbl-1/games/game-1/actions",
+				fake.token_for(str(entry[0])),
+				{
+					"game_type": "rock_paper_scissors",
+					"action": "choose",
+					"choice": str(entry[1]),
+				},
+			)
+		)
+	await app.poll()
+	assert_eq(app.game.get("status"), "active")
+	assert_null(app.game.get("players")[0].get("choice"))
+	assert_null(app.game.get("players")[1].get("choice"))
+
+	_button(ui, "RevealGameButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return str(app.game.get("status", "")) == "completed", "completed game"
+	)
+	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
+	var carol_label := ui.find_child("Player_pt-carol", true, false) as Label
+	assert_eq(bob_label.text, "pt-bob - Paper")
+	assert_eq(carol_label.text, "pt-carol - Scissors")
+	var text := _text(ui)
+	assert_contains(text, "All choices revealed.")
+	assert_not_contains(text, "You win")
+	assert_not_contains(text, "Winner")
+
+
+func test_unknown_game_type_ui_is_safe() -> void:
+	var env := _ui_env("/tables/tbl-1")
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	fake.game_types = ["rock_paper_scissors", "future_game"]
+	var table: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	assert_true(table.ok)
+	var game: ContractResult = (
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games",
+			fake.token_for("pt-alice"),
+			{"game_type": "future_game"},
+		)
+	)
+	assert_true(game.ok)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.game.get("game_type"), "future_game")
+	var text := _text(ui)
+	assert_contains(text, "does not support game type future_game")
+	assert_null(_button(ui, "ChoiceRock"))
+	assert_null(_button(ui, "RevealGameButton"))
+	assert_null(_button(ui, "CreateGameButton"))
+	var request_count: int = fake.requests.size()
+	await app.choose("rock")
+	await app.reveal_game()
+	assert_eq(fake.requests.size(), request_count)
