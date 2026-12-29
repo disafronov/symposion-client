@@ -352,11 +352,16 @@ func test_organizer_renames_table_and_members_see_it_on_refresh() -> void:
 
 	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
 	await app.poll()
-	assert_eq(app.table.get("status"), "closed")
+	assert_eq(app.screen_kind, "home")
+	assert_eq(app.bridge.path, "/")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_eq(app.invitation_token, "")
 	request_count = fake.requests.size()
 	await app.rename_table("Closed rename")
 	assert_eq(fake.requests.size(), request_count)
-	assert_eq(app.table.get("name"), "Friday Games")
+	assert_true(app.table.is_empty())
 
 
 func test_join_via_link_and_home_form() -> void:
@@ -788,14 +793,17 @@ func test_organizer_cannot_leave_and_closes_table_with_contract_refresh() -> voi
 	assert_eq(app.game.get("status"), "active")
 
 	await app.close_table()
-	assert_eq(app.screen_kind, "table")
-	assert_eq(app.bridge.path, "/tables/tbl-1")
-	assert_eq(app.table.get("status"), "closed")
-	assert_eq(app.table.get("organizer_id"), "pt-alice")
-	assert_eq(app.table.get("current_game_id"), null)
-	assert_eq(app.game.get("status"), "cancelled")
+	assert_eq(app.screen_kind, "home")
+	assert_eq(app.bridge.path, "/")
+	assert_true(app.bridge.replace_paths.has("/"))
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
 	assert_eq(app.invitation_token, "")
 	assert_eq(app.notice, "")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_true(app.my_tables.is_empty())
+	assert_false(app.my_tables_loading)
+	assert_eq(app.my_tables_error, "")
 	var saw_close := false
 	for request: Dictionary in fake.requests:
 		var url := str(request.get("url", ""))
@@ -847,6 +855,209 @@ func test_non_organizer_close_is_not_sent_and_errors_keep_table() -> void:
 	assert_eq(organizer_app.table.get("status"), "open")
 	assert_eq(organizer_app.screen_kind, "table")
 	assert_eq(organizer_app.notice, "temporarily down")
+
+
+func test_remote_table_closure_returns_participant_to_my_tables() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	await setup_app.create_game("rock_paper_scissors")
+
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	var request_index: int = fake.requests.size()
+	assert_true(fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice")).ok)
+
+	await bob_app.poll()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_bridge.path, "/")
+	assert_true(bob_bridge.replace_paths.has("/"))
+	assert_true(bob_app.table.is_empty())
+	assert_true(bob_app.game.is_empty())
+	assert_eq(bob_app.invitation_token, "")
+	assert_eq(bob_app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_eq(bob_app.notice, "")
+	assert_eq(bob_app.poll_error, "")
+	assert_false(bob_app.busy)
+	assert_false(bob_app.my_tables_loading)
+	assert_eq(bob_app.my_tables_error, "")
+	assert_true(bob_app.my_tables.is_empty())
+	var saw_table_refresh := false
+	for index: int in range(request_index, fake.requests.size()):
+		var request: Dictionary = fake.requests[index]
+		if (
+			str(request.get("method", "")) == "GET"
+			and str(request.get("url", "")) == "https://server.test/v1/tables"
+		):
+			saw_table_refresh = true
+			assert_eq(str(request.get("token", "")), "token-pt-bob")
+	assert_true(saw_table_refresh)
+	await bob_app.poll()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_true(bob_app.table.is_empty())
+
+
+func test_member_action_after_remote_close_returns_home() -> void:
+	var fake = FakeContract.new()
+	_setup_game(fake, ["pt-alice", "pt-bob"])
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_true(fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice")).ok)
+
+	await bob_app.leave_table()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_bridge.path, "/")
+	assert_true(bob_bridge.replace_paths.has("/"))
+	assert_true(bob_app.table.is_empty())
+	assert_true(bob_app.game.is_empty())
+	assert_eq(bob_app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_eq(bob_app.notice, "")
+	assert_false(bob_app.busy)
+	assert_true(bob_app.my_tables.is_empty())
+
+
+func test_direct_navigation_to_closed_table_returns_home() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	bridge.path = "/tables/tbl-1"
+	assert_true(fake.api("POST", "/v1/tables", fake.token_for("pt-alice")).ok)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games",
+			fake.token_for("pt-alice"),
+			{"game_type": "rock_paper_scissors"},
+		)
+	)
+	assert_true(fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice")).ok)
+	var request_index: int = fake.requests.size()
+
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(bridge.path, "/")
+	assert_true(bridge.replace_paths.has("/"))
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_eq(app.invitation_token, "")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_eq(app.notice, "")
+	assert_true(app.my_tables.is_empty())
+	assert_false(app.my_tables_loading)
+	var saw_closed_table_read := false
+	var saw_game_read := false
+	for index: int in range(request_index, fake.requests.size()):
+		var request: Dictionary = fake.requests[index]
+		var url := str(request.get("url", ""))
+		if url == "https://server.test/v1/tables/tbl-1":
+			saw_closed_table_read = true
+		if url.begins_with("https://server.test/v1/tables/tbl-1/games"):
+			saw_game_read = true
+	assert_true(saw_closed_table_read)
+	assert_false(saw_game_read)
+
+
+func test_cancelling_game_keeps_users_on_open_table() -> void:
+	var fake = FakeContract.new()
+	_setup_game(fake, ["pt-alice", "pt-bob"])
+	var alice_bridge: BrowserBridge = _shared_storage_bridge("/tables/tbl-1")
+	var alice_env := _fake_app_for(alice_bridge, fake, "init-alice", "pt-alice", "Alice")
+	var alice_app: SymposionApp = alice_env.app
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await alice_app.start()
+	await bob_app.start()
+	assert_eq(alice_app.screen_kind, "table")
+	assert_eq(bob_app.screen_kind, "table")
+	await alice_app.start_game()
+	assert_eq(alice_app.game.get("status"), "active")
+	await bob_app.poll()
+	assert_eq(bob_app.game.get("status"), "active")
+
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/cancel",
+			fake.token_for("pt-alice"),
+		)
+	)
+	await alice_app.poll()
+	await bob_app.poll()
+	for app: SymposionApp in [alice_app, bob_app]:
+		assert_eq(app.screen_kind, "table")
+		assert_eq(app.table.get("status"), "open")
+		assert_eq(app.table.get("current_game_id"), null)
+		assert_eq(app.game.get("status"), "cancelled")
+		assert_eq(app.notice, "")
+		assert_eq(app.poll_error, "")
+		assert_eq(app.screen_message, "")
+	assert_eq(alice_bridge.path, "/tables/tbl-1")
+	assert_eq(bob_bridge.path, "/tables/tbl-1")
+	assert_false(alice_bridge.replace_paths.has("/"))
+	assert_false(bob_bridge.replace_paths.has("/"))
+
+
+func test_inflight_poll_cannot_restore_closed_table_after_close() -> void:
+	var fake = FakeContract.new()
+	_setup_game(fake, ["pt-alice", "pt-bob"])
+	var bridge := _shared_storage_bridge("/tables/tbl-1")
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-alice", "Alice").data
+	)
+	var auth = FakeAuth.new()
+	auth.init_data_value = ""
+	var gated = GatedTransport.new()
+	gated.inner = fake
+	var app := SymposionApp.new(bridge, gated, auth)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+
+	gated.gate_suffix = "/v1/tables/tbl-1"
+	gated.one_shot = true
+	app.poll()
+	await wait_for(func() -> bool: return gated.paused, "poll paused")
+	await app.close_table()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(bridge.path, "/")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_true(app.table.is_empty())
+	assert_true(app.my_tables.is_empty())
+
+	gated.release()
+	await tree.process_frame
+	await tree.process_frame
+	assert_eq(app.screen_kind, "home")
+	assert_eq(bridge.path, "/")
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_eq(app.poll_error, "")
+	assert_false(app.busy)
+	await app.poll()
+	assert_eq(app.screen_kind, "home")
+	assert_true(app.table.is_empty())
 
 
 func test_home_lists_server_tables_and_navigates_without_invite() -> void:
@@ -981,8 +1192,11 @@ func test_home_list_refreshes_after_leave_and_close() -> void:
 	assert_eq(organizer_app.screen_kind, "table")
 	var close_request_index: int = organizer_fake.requests.size()
 	await organizer_app.close_table()
-	assert_eq(organizer_app.screen_kind, "table")
-	assert_eq(organizer_app.table.get("status"), "closed")
+	assert_eq(organizer_app.screen_kind, "home")
+	assert_eq(organizer_app.bridge.path, "/")
+	assert_eq(organizer_app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_true(organizer_app.table.is_empty())
+	assert_true(organizer_app.game.is_empty())
 	assert_true(organizer_app.my_tables.is_empty())
 	var saw_close := false
 	var saw_refresh_after_close := false

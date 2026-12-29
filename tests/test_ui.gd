@@ -171,14 +171,13 @@ func test_table_heading_renders_name_and_organizer_can_rename_it() -> void:
 
 	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
 	await app.poll()
-	var closed_title := ui.find_child("TableTitle", true, false) as Label
-	assert_not_null(closed_title)
-	assert_eq(closed_title.text, "Friday Games (A7F2)")
-	var closed_status := ui.find_child("TableClosedStatus", true, false) as Label
-	assert_not_null(closed_status)
-	assert_eq(closed_status.text, "Closed")
+	assert_eq(app.screen_kind, "home")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_null(ui.find_child("TableTitle", true, false))
+	assert_null(ui.find_child("TableClosedStatus", true, false))
 	assert_null(_button(ui, "RenameTableButton"))
 	assert_null(ui.find_child("TableNameInput", true, false))
+	assert_contains(_text(ui), "This table is closed.")
 
 
 func test_invite_section_toggles_and_persists_expanded_state_on_refresh() -> void:
@@ -428,7 +427,7 @@ func test_non_organizer_ui_hides_organizer_controls() -> void:
 	assert_null(_button(bob_ui, "CreateGameButton"))
 
 
-func test_closed_table_ui_hides_mutation_controls() -> void:
+func test_closed_table_ui_returns_to_my_tables() -> void:
 	var env := _ui_env()
 	var app: SymposionApp = env.app
 	var ui: ClientUI = env.ui
@@ -437,7 +436,12 @@ func test_closed_table_ui_hides_mutation_controls() -> void:
 	await app.create_table()
 	fake.api("POST", "/v1/tables/tbl-1/close", fake.token_for("pt-alice"))
 	await app.poll()
-	assert_eq(app.table.get("status"), "closed")
+	assert_eq(app.screen_kind, "home")
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
+	assert_not_null(ui.find_child("MyTablesEmpty", true, false))
+	assert_null(_button(ui, "MyTable_tbl-1"))
 	assert_null(_button(ui, "CreateInviteButton"))
 	assert_null(ui.find_child("InviteLinkInput", true, false))
 	assert_null(_button(ui, "CreateGameButton"))
@@ -448,15 +452,11 @@ func test_closed_table_ui_hides_mutation_controls() -> void:
 	assert_null(ui.find_child("TableNameInput", true, false))
 	assert_null(_button(ui, "LeaveTableButton"))
 	assert_null(_button(ui, "CloseTableButton"))
-	var table_title := ui.find_child("TableTitle", true, false) as Label
-	assert_not_null(table_title)
-	assert_eq(table_title.text, "Table (A7F2)")
-	var closed_status := ui.find_child("TableClosedStatus", true, false) as Label
-	assert_not_null(closed_status)
-	assert_eq(closed_status.text, "Closed")
+	assert_null(ui.find_child("TableTitle", true, false))
+	assert_null(ui.find_child("TableClosedStatus", true, false))
 	var text := _text(ui)
-	assert_contains(text, "Closed")
 	assert_contains(text, "This table is closed.")
+	assert_not_contains(text, "Game cancelled.")
 
 
 func test_ui_auth_fatal_and_join_error_screens() -> void:
@@ -533,6 +533,51 @@ func test_organizer_observer_ui_can_reveal_but_not_choose() -> void:
 				fake.token_for(user_id),
 			)
 		)
+	await app.poll()
+	await app.start_game()
+	assert_eq(app.game.get("status"), "active")
+	assert_null(_button(ui, "ChoiceRock"))
+	assert_null(_button(ui, "ChoicePaper"))
+	assert_null(_button(ui, "ChoiceScissors"))
+	assert_not_null(_button(ui, "RevealGameButton"))
+	assert_contains(_text(ui), "You are observing this game.")
+
+	var request_count: int = fake.requests.size()
+	await app.choose("rock")
+	assert_eq(fake.requests.size(), request_count)
+	assert_eq(app.game.get("status"), "active")
+
+	for entry: Array in [["pt-bob", "paper"], ["pt-carol", "scissors"]]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/tables/tbl-1/games/game-1/actions",
+				fake.token_for(str(entry[0])),
+				{
+					"game_type": "rock_paper_scissors",
+					"action": "choose",
+					"choice": str(entry[1]),
+				},
+			)
+		)
+	await app.poll()
+	assert_eq(app.game.get("status"), "active")
+	assert_null(app.game.get("players")[0].get("choice"))
+	assert_null(app.game.get("players")[1].get("choice"))
+
+	_button(ui, "RevealGameButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return str(app.game.get("status", "")) == "completed", "completed game"
+	)
+	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
+	var carol_label := ui.find_child("Player_pt-carol", true, false) as Label
+	assert_eq(bob_label.text, "Bob (@bob_tg) - Paper")
+	assert_eq(carol_label.text, "Carol - Scissors")
+	var text := _text(ui)
+	assert_contains(text, "All choices revealed.")
+	assert_not_contains(text, "You win")
+	assert_not_contains(text, "Winner")
 
 
 func test_home_ui_renders_my_tables_states_roles_and_direct_navigation() -> void:
@@ -629,51 +674,6 @@ func test_home_ui_renders_my_tables_states_roles_and_direct_navigation() -> void
 	assert_eq(bob_entry.text, "Table (A7F2)")
 	assert_eq((bob_ui.find_child("MyTableMeta_tbl-1", true, false) as Label).text, "Member - Open")
 	assert_null(_button(bob_ui, "MyTable_tbl-2"))
-	await app.poll()
-	await app.start_game()
-	assert_eq(app.game.get("status"), "active")
-	assert_null(_button(ui, "ChoiceRock"))
-	assert_null(_button(ui, "ChoicePaper"))
-	assert_null(_button(ui, "ChoiceScissors"))
-	assert_not_null(_button(ui, "RevealGameButton"))
-	assert_contains(_text(ui), "You are observing this game.")
-
-	var request_count: int = fake.requests.size()
-	await app.choose("rock")
-	assert_eq(fake.requests.size(), request_count)
-	assert_eq(app.game.get("status"), "active")
-
-	for entry: Array in [["pt-bob", "paper"], ["pt-carol", "scissors"]]:
-		(
-			fake
-			. api(
-				"POST",
-				"/v1/tables/tbl-1/games/game-1/actions",
-				fake.token_for(str(entry[0])),
-				{
-					"game_type": "rock_paper_scissors",
-					"action": "choose",
-					"choice": str(entry[1]),
-				},
-			)
-		)
-	await app.poll()
-	assert_eq(app.game.get("status"), "active")
-	assert_null(app.game.get("players")[0].get("choice"))
-	assert_null(app.game.get("players")[1].get("choice"))
-
-	_button(ui, "RevealGameButton").pressed.emit()
-	await wait_for(
-		func() -> bool: return str(app.game.get("status", "")) == "completed", "completed game"
-	)
-	var bob_label := ui.find_child("Player_pt-bob", true, false) as Label
-	var carol_label := ui.find_child("Player_pt-carol", true, false) as Label
-	assert_eq(bob_label.text, "Bob (@bob_tg) - Paper")
-	assert_eq(carol_label.text, "Carol - Scissors")
-	var text := _text(ui)
-	assert_contains(text, "All choices revealed.")
-	assert_not_contains(text, "You win")
-	assert_not_contains(text, "Winner")
 
 
 func test_member_and_player_lists_show_profiles_with_safe_fallbacks() -> void:
@@ -861,16 +861,18 @@ func test_organizer_ui_close_table_requires_confirmation() -> void:
 		"close confirmation again",
 	)
 	_button(ui, "ConfirmCloseTableButton").pressed.emit()
-	await wait_for(func() -> bool: return str(app.table.get("status", "")) == "closed", "closed")
-	assert_eq(app.game.get("status"), "cancelled")
+	await wait_for(func() -> bool: return app.screen_kind == "home", "home after close")
+	assert_true(app.table.is_empty())
+	assert_true(app.game.is_empty())
 	assert_true(app.invitation_token.is_empty())
+	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
+	assert_eq(env.bridge.path, "/")
 	assert_null(_button(ui, "CloseTableButton"))
 	assert_null(_button(ui, "LeaveTableButton"))
 	assert_null(_button(ui, "ConfirmCloseTableButton"))
 	var text := _text(ui)
-	assert_contains(text, "Closed")
 	assert_contains(text, "This table is closed.")
-	await app.navigate_home()
+	assert_not_contains(text, "Game cancelled.")
 	assert_not_null(ui.find_child("MyTablesEmpty", true, false))
 	assert_null(_button(ui, "MyTable_tbl-1"))
 
