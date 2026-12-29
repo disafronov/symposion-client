@@ -7,6 +7,19 @@ extends RefCounted
 
 signal changed
 
+const MESSAGE_SESSION_EXPIRED := (
+	"Your session expired. " + "Reopen this Mini App from Telegram to sign in again."
+)
+const MESSAGE_TELEGRAM_CREDENTIAL_INVALID := (
+	"Telegram sign-in has expired or is no longer valid. "
+	+ "Close and reopen this Mini App from Telegram to sign in again."
+)
+const MESSAGE_TELEGRAM_CREDENTIAL_MISSING := (
+	"Telegram sign-in data is missing or has expired. "
+	+ "Close and reopen this Mini App from Telegram to sign in again."
+)
+const MESSAGE_OPEN_IN_TELEGRAM := "Open this page inside Telegram to sign in."
+
 var bridge: BrowserBridge
 var transport: Object
 var config: ClientConfig
@@ -32,6 +45,7 @@ var _polling := false
 var _launch_invite_token := ""
 var _launch_invite_public_id := ""
 var _launch_token_loaded := false
+var _state_epoch := 0
 
 
 func _init(
@@ -64,31 +78,40 @@ func retry_boot() -> void:
 
 
 func retry_auth() -> void:
-	var init_data := auth_channel.init_data()
+	var init_data := auth_channel.init_data().strip_edges()
+	_clear_local_session()
 	if init_data == "":
-		_set_auth("Open this page inside Telegram to sign in.")
+		if auth_channel.is_embedded():
+			_set_auth(MESSAGE_TELEGRAM_CREDENTIAL_MISSING)
+		else:
+			_set_auth(MESSAGE_OPEN_IN_TELEGRAM)
 		return
 	_set_screen("loading", "", "")
 	if await _authenticate(init_data, true):
 		await resolve_route()
 
 
+## Explicitly discards the stored bearer and account-specific state, then runs
+## the boot and authentication flow again with the current credential.
+func reset_session() -> void:
+	_clear_local_session()
+	await _boot()
+
+
 func resolve_route() -> void:
 	if session.is_empty():
 		_set_auth("")
 		return
-	var launch_token := _launch_invite_token
-	var launch_public_id := _launch_invite_public_id
-	_launch_invite_token = ""
-	_launch_invite_public_id = ""
 	var route := ClientRouter.parse_route(bridge.current_path())
 	var route_name := str(route.get("name", "not_found"))
-	if route_name == "home" and launch_token != "":
-		await _join_table(launch_token, launch_public_id)
+	if route_name == "home":
+		if _launch_invite_token != "":
+			await _join_table(_launch_invite_token, _launch_invite_public_id, true)
+			return
+		_set_screen("home", "", "")
 		return
+	_clear_launch_invite()
 	match route_name:
-		"home":
-			_set_screen("home", "", "")
 		"join":
 			await _join_table(str(route.get("code", "")), str(route.get("public_id", "")))
 		"table":
@@ -97,21 +120,31 @@ func resolve_route() -> void:
 			_set_screen("not_found", "", "")
 
 
-func _join_table(token: String, public_id: String = "") -> void:
+func _join_table(token: String, public_id: String = "", from_launch: bool = false) -> void:
+	var epoch := _state_epoch
 	var display := public_id if public_id != "" else token
 	_set_screen("joining", display, "")
 	var result: ContractResult = await client.accept_invitation(token)
+	if epoch != _state_epoch:
+		return
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
+		if from_launch:
+			_clear_launch_invite()
 		_set_screen("join_error", display, _error_message(result))
 		return
+	if from_launch:
+		_clear_launch_invite()
 	var table_id := str(result.data.get("table_id", ""))
 	bridge.replace_path(ClientRouter.table_path(table_id))
 	await _load_table(table_id)
 
 
+# Session-epoch and unauthorized guards add early exits to asynchronous handlers.
+# gdlint: disable = max-returns
 func _load_table(table_id: String) -> void:
+	var epoch := _state_epoch
 	table = {}
 	game = {}
 	invitation_token = ""
@@ -120,6 +153,8 @@ func _load_table(table_id: String) -> void:
 	poll_error = ""
 	_set_screen("loading", "", "")
 	var table_result: ContractResult = await client.get_table(table_id)
+	if epoch != _state_epoch:
+		return
 	if not table_result.ok:
 		if _handle_unauthorized(table_result):
 			return
@@ -127,6 +162,8 @@ func _load_table(table_id: String) -> void:
 		return
 	table = table_result.data
 	var game_result: ContractResult = await _fetch_visible_game(table, {})
+	if epoch != _state_epoch:
+		return
 	if not game_result.ok:
 		if _handle_unauthorized(game_result):
 			return
@@ -135,6 +172,8 @@ func _load_table(table_id: String) -> void:
 	game = game_result.data
 	if _is_organizer() and str(table.get("status", "")) == "open":
 		var invites_result: ContractResult = await client.list_invitations(table_id)
+		if epoch != _state_epoch:
+			return
 		if not invites_result.ok:
 			if _handle_unauthorized(invites_result):
 				return
@@ -151,19 +190,24 @@ func _load_table(table_id: String) -> void:
 func poll() -> void:
 	if _polling or busy or screen_kind != "table" or table.is_empty():
 		return
+	var epoch := _state_epoch
 	_polling = true
-	await _poll_inner()
-	_polling = false
+	await _poll_inner(epoch)
+	if epoch == _state_epoch:
+		_polling = false
 
 
 func create_table() -> void:
 	if busy:
 		return
+	var epoch := _state_epoch
 	busy = true
 	if screen_kind == "home":
 		notice = ""
 		emit_signal("changed")
 	var result: ContractResult = await client.create_table()
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
@@ -201,17 +245,22 @@ func leave_table() -> void:
 	var participant_id := self_participant_id()
 	if participant_id == "":
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var result: ContractResult = await client.remove_member(table_id, participant_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -229,17 +278,22 @@ func leave_table() -> void:
 func close_table() -> void:
 	if busy or table.is_empty() or not _is_organizer():
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var result: ContractResult = await client.close_table(table_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -248,6 +302,8 @@ func close_table() -> void:
 	table = result.data
 	invitation_token = ""
 	var game_result: ContractResult = await _fetch_visible_game(table, {})
+	if epoch != _state_epoch:
+		return
 	if not game_result.ok:
 		if _handle_unauthorized(game_result):
 			return
@@ -264,17 +320,22 @@ func close_table() -> void:
 func create_invitation() -> void:
 	if busy or table.is_empty() or not _is_organizer() or str(table.get("status", "")) != "open":
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var result: ContractResult = await client.create_invitation(table_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -288,17 +349,22 @@ func create_invitation() -> void:
 func rename_table(table_name: String) -> void:
 	if busy or table.is_empty() or not _is_organizer() or str(table.get("status", "")) != "open":
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var result: ContractResult = await client.rename_table(table_id, table_name)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -312,17 +378,22 @@ func rename_table(table_name: String) -> void:
 func create_game(game_type: String) -> void:
 	if busy or table.is_empty() or not _is_organizer() or str(table.get("status", "")) != "open":
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var result: ContractResult = await client.create_game(table_id, game_type)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -342,18 +413,23 @@ func join_game() -> void:
 		or str(game.get("you", {}).get("role", "")) != "observer"
 	):
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var game_id := str(game.get("game_id", ""))
 	var result: ContractResult = await client.join_game(table_id, game_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -371,18 +447,23 @@ func start_game() -> void:
 		or str(game.get("status", "")) != "open"
 	):
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var game_id := str(game.get("game_id", ""))
 	var result: ContractResult = await client.start_game(table_id, game_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -401,18 +482,23 @@ func reveal_game() -> void:
 		or str(game.get("status", "")) != "active"
 	):
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var game_id := str(game.get("game_id", ""))
 	var result: ContractResult = await client.reveal_game(table_id, game_id)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -431,18 +517,23 @@ func choose(choice: String) -> void:
 		or str(game.get("you", {}).get("role", "")) != "player"
 	):
 		return
+	var epoch := _state_epoch
 	busy = true
 	notice = ""
 	emit_signal("changed")
 	var table_id := str(table.get("table_id", ""))
 	var game_id := str(game.get("game_id", ""))
 	var result: ContractResult = await client.submit_choice(table_id, game_id, choice)
+	if epoch != _state_epoch:
+		return
 	busy = false
 	if not result.ok:
 		if _handle_unauthorized(result):
 			return
 		if result.status == 409:
 			await _refresh_table_quietly(table_id)
+			if epoch != _state_epoch:
+				return
 		notice = _error_message(result)
 		emit_signal("changed")
 		return
@@ -454,15 +545,8 @@ func choose(choice: String) -> void:
 func _handle_unauthorized(result: ContractResult) -> bool:
 	if result.status != 401:
 		return false
-	session = {}
-	client.set_token("")
-	SessionStore.clear_session(bridge)
-	table = {}
-	game = {}
-	invitation_token = ""
-	busy = false
-	poll_error = ""
-	_set_auth("Your session expired. Open this page in Telegram to sign in again.")
+	_clear_local_session()
+	_set_auth(MESSAGE_SESSION_EXPIRED)
 	return true
 
 
@@ -514,12 +598,9 @@ func supported_game_types() -> Array:
 
 
 func _boot() -> void:
-	table = {}
-	game = {}
-	invitation_token = ""
-	busy = false
-	notice = ""
-	poll_error = ""
+	_state_epoch += 1
+	var epoch := _state_epoch
+	_reset_account_state()
 	invite_value = ""
 	_set_screen("loading", "", "")
 	if config_error != "":
@@ -530,9 +611,17 @@ func _boot() -> void:
 		_launch_invite_token = auth_channel.launch_invite_token()
 		_launch_invite_public_id = auth_channel.launch_invite_public_id()
 		_launch_token_loaded = true
-	session = SessionStore.load_session(bridge)
-	client.set_token(str(session.get("access_token", "")))
+	var cached_session := SessionStore.load_session(bridge)
+	var init_data := auth_channel.init_data().strip_edges()
+	var requires_auth := init_data != "" or auth_channel.is_embedded()
+	session = {}
+	client.set_token("")
+	if not requires_auth and not cached_session.is_empty():
+		_install_session(cached_session, false)
+		epoch = _state_epoch
 	var protocol_result: ContractResult = await client.protocol()
+	if epoch != _state_epoch:
+		return
 	if not protocol_result.ok:
 		_set_fatal("Cannot reach the server", _error_message(protocol_result))
 		return
@@ -549,11 +638,14 @@ func _boot() -> void:
 			"The server does not advertise the rock_paper_scissors reference game.",
 		)
 		return
-	if session.is_empty():
-		var init_data := auth_channel.init_data()
-		if init_data != "":
-			if not await _authenticate(init_data, true):
-				return
+	if requires_auth:
+		if init_data == "":
+			_clear_local_session()
+			_set_auth(MESSAGE_TELEGRAM_CREDENTIAL_MISSING)
+			return
+		if not await _authenticate(init_data, true):
+			return
+		epoch = _state_epoch
 	if session.is_empty():
 		_set_auth("")
 		return
@@ -561,15 +653,59 @@ func _boot() -> void:
 
 
 func _authenticate(init_data: String, render_failure: bool) -> bool:
+	var epoch := _state_epoch
 	var result: ContractResult = await auth_channel.authenticate(init_data)
+	if epoch != _state_epoch:
+		return false
 	if result.ok:
-		session = result.data
-		client.set_token(str(session.get("access_token", "")))
-		SessionStore.save_session(bridge, session)
+		_install_session(result.data)
 		return true
+	_clear_local_session()
 	if render_failure:
-		_set_auth(_error_message(result))
+		_set_auth(_auth_failure_message(result))
 	return false
+
+
+func _auth_failure_message(result: ContractResult) -> String:
+	if result.status == 401:
+		return MESSAGE_TELEGRAM_CREDENTIAL_INVALID
+	return _error_message(result)
+
+
+func _install_session(new_session: Dictionary, persist: bool = true) -> void:
+	var previous_id := self_participant_id()
+	session = new_session
+	client.set_token(str(session.get("access_token", "")))
+	if persist:
+		SessionStore.save_session(bridge, session)
+	if previous_id != "" and previous_id != self_participant_id():
+		_reset_account_state()
+		_state_epoch += 1
+
+
+## Clears the in-memory bearer, persisted session and account-specific UI state
+## without consuming a pending launch invitation.
+func _clear_local_session() -> void:
+	_state_epoch += 1
+	session = {}
+	client.set_token("")
+	SessionStore.clear_session(bridge)
+	_reset_account_state()
+
+
+func _reset_account_state() -> void:
+	table = {}
+	game = {}
+	invitation_token = ""
+	notice = ""
+	poll_error = ""
+	busy = false
+	_polling = false
+
+
+func _clear_launch_invite() -> void:
+	_launch_invite_token = ""
+	_launch_invite_public_id = ""
 
 
 func _fetch_visible_game(current_table: Dictionary, previous_game: Dictionary) -> ContractResult:
@@ -593,9 +729,11 @@ func _fetch_visible_game(current_table: Dictionary, previous_game: Dictionary) -
 	return await client.get_game(table_id, str(last.get("game_id", "")))
 
 
-func _poll_inner() -> void:
+func _poll_inner(epoch: int) -> void:
 	var table_id := str(table.get("table_id", ""))
 	var table_result: ContractResult = await client.get_table(table_id)
+	if epoch != _state_epoch:
+		return
 	if not table_result.ok:
 		if _handle_unauthorized(table_result):
 			return
@@ -604,6 +742,8 @@ func _poll_inner() -> void:
 	if screen_kind != "table" or str(table.get("table_id", "")) != table_id:
 		return
 	var game_result: ContractResult = await _fetch_visible_game(table_result.data, game)
+	if epoch != _state_epoch:
+		return
 	if not game_result.ok:
 		if _handle_unauthorized(game_result):
 			return
@@ -627,13 +767,18 @@ func _update_poll_error(message: String) -> void:
 
 
 func _refresh_table_quietly(table_id: String) -> bool:
+	var epoch := _state_epoch
 	var table_result: ContractResult = await client.get_table(table_id)
+	if epoch != _state_epoch:
+		return false
 	if not table_result.ok:
 		_handle_unauthorized(table_result)
 		return false
 	if table.is_empty() or str(table.get("table_id", "")) != table_id:
 		return false
 	var game_result: ContractResult = await _fetch_visible_game(table_result.data, game)
+	if epoch != _state_epoch:
+		return false
 	if not game_result.ok:
 		_handle_unauthorized(game_result)
 		return false

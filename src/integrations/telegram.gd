@@ -34,6 +34,10 @@ func init_data() -> String:
 	return _bridge.telegram_init_data()
 
 
+func is_embedded() -> bool:
+	return _bridge.telegram_available()
+
+
 func launch_invite_token() -> String:
 	return str(ClientRouter.parse_start_target(_bridge.telegram_start_param()).get("token", ""))
 

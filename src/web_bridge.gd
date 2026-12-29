@@ -62,6 +62,13 @@ func telegram_init_data() -> String:
 	return _eval_string("window.SymposionClient ? window.SymposionClient.telegramInitData() : ''")
 
 
+func telegram_available() -> bool:
+	var value: Variant = JavaScriptBridge.eval(
+		"window.SymposionClient ? window.SymposionClient.telegramAvailable() : false", true
+	)
+	return typeof(value) == TYPE_BOOL and value
+
+
 func telegram_start_param() -> String:
 	return _eval_string("window.SymposionClient ? window.SymposionClient.telegramStartParam() : ''")
 

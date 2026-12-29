@@ -2,7 +2,9 @@ class_name SessionStore
 extends RefCounted
 
 ## Persists the server-issued bearer session through the browser storage
-## boundary so a reload or reconnect keeps the user signed in.
+## boundary so a reload or reconnect keeps the user signed in. A stored session
+## is bound to its `user.id`; callers must verify the current integration
+## identity through the auth channel before reusing it.
 
 const STORAGE_KEY := "symposion.session.v1"
 
