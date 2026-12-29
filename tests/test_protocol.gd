@@ -6,9 +6,8 @@ func test_config_defaults_and_normalization() -> void:
 	assert_true(result.ok)
 	var config: ClientConfig = result.get("config")
 	assert_eq(config.server_url, "")
-	assert_eq(config.public_url, "")
-	assert_eq(config.wire_version, 1)
-	assert_eq(config.telegram_auth_path, "/api/v1/auth/telegram")
+
+
 	assert_eq(config.telegram_app_url, "")
 
 	var custom := (
@@ -19,9 +18,6 @@ func test_config_defaults_and_normalization() -> void:
 				. stringify(
 					{
 						"serverUrl": " https://server.test/ ",
-						"publicUrl": "https://client.test///",
-						"wireVersion": "2",
-						"telegramAuthPath": " /v1/auth/telegram ",
 						"telegramAppUrl": " https://t.me/symposion_bot/play/ ",
 					}
 				)
@@ -31,9 +27,8 @@ func test_config_defaults_and_normalization() -> void:
 	assert_true(custom.ok)
 	var custom_config: ClientConfig = custom.get("config")
 	assert_eq(custom_config.server_url, "https://server.test")
-	assert_eq(custom_config.public_url, "https://client.test")
-	assert_eq(custom_config.wire_version, 2)
-	assert_eq(custom_config.telegram_auth_path, "/v1/auth/telegram")
+
+
 	assert_eq(custom_config.telegram_app_url, "https://t.me/symposion_bot/play")
 
 	var main_app := ClientConfig.parse_json(
@@ -45,23 +40,12 @@ func test_config_defaults_and_normalization() -> void:
 		"https://t.me/symposion_bot",
 	)
 
-	var numeric := ClientConfig.parse_json(JSON.stringify({"wireVersion": 2}))
-	assert_true(numeric.ok)
-	assert_eq((numeric.get("config") as ClientConfig).wire_version, 2)
-
 
 func test_config_rejects_invalid_values() -> void:
 	assert_false(ClientConfig.parse_json("not-json").ok)
-	for wire_value: Variant in ["abc", "", "0", "1.5", "-1", 0, 1.5, true]:
-		var result := ClientConfig.parse_json(JSON.stringify({"wireVersion": wire_value}))
-		assert_false(result.ok, "wireVersion %s should be rejected" % str(wire_value))
-	for auth_path: String in ["v1/auth", "//evil.test/auth", "/bad path", '/bad"path']:
-		var result := ClientConfig.parse_json(JSON.stringify({"telegramAuthPath": auth_path}))
-		assert_false(result.ok, "auth path %s should be rejected" % auth_path)
 	assert_false(
 		ClientConfig.parse_json(JSON.stringify({"serverUrl": 'https://server.test/?x="y'})).ok
 	)
-	assert_false(ClientConfig.parse_json(JSON.stringify({"publicUrl": "bad url"})).ok)
 	assert_false(ClientConfig.parse_json(JSON.stringify({"serverUrl": 42})).ok)
 	for app_url: Variant in [
 		"http://t.me/symposion_bot",
@@ -80,11 +64,11 @@ func test_config_rejects_invalid_values() -> void:
 
 func test_config_build_invite_url() -> void:
 	assert_eq(
-		ClientConfig.build_invite_url("https://client.test/", "https://ignored.test", "a/b?c"),
+		ClientConfig.build_invite_url("https://client.test/", "a/b?c"),
 		"https://client.test/join/a%2Fb%3Fc",
 	)
 	assert_eq(
-		ClientConfig.build_invite_url("", "https://client.test", "token-1"),
+		ClientConfig.build_invite_url("https://client.test", "token-1"),
 		"https://client.test/join/token-1",
 	)
 	assert_eq(
@@ -92,7 +76,6 @@ func test_config_build_invite_url() -> void:
 			ClientConfig
 			. build_invite_url(
 				"https://client.test/",
-				"https://ignored.test",
 				"a/b?c",
 				"https://t.me/symposion_bot",
 			)
@@ -104,7 +87,6 @@ func test_config_build_invite_url() -> void:
 			ClientConfig
 			. build_invite_url(
 				"https://client.test/",
-				"https://ignored.test",
 				"invite-token-1",
 				"https://t.me/symposion_bot/play/",
 			)
