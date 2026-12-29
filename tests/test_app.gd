@@ -14,17 +14,7 @@ func _make_app(
 ) -> Dictionary:
 	var bridge: BrowserBridge = FakeBridge.new()
 	bridge.origin_text = "https://client.test"
-	(
-		bridge
-		. set_config(
-			{
-				"serverUrl": "https://server.test",
-				"publicUrl": "https://client.test",
-				"wireVersion": wire_version,
-				"telegramAuthPath": "/api/v1/auth/telegram",
-			}
-		)
-	)
+	bridge.set_config({"serverUrl": "https://server.test"})
 	var fake = FakeContract.new()
 	fake.wire_version = wire_version
 	fake.contract_version = contract_version
@@ -54,17 +44,7 @@ func _bob_telegram_bridge(path: String = "/", start_param: String = "") -> Brows
 	bridge.path = path
 	bridge.init_data = "init-bob"
 	bridge.start_param = start_param
-	(
-		bridge
-		. set_config(
-			{
-				"serverUrl": "https://server.test",
-				"publicUrl": "https://client.test",
-				"wireVersion": 1,
-				"telegramAuthPath": "/api/v1/auth/telegram",
-			}
-		)
-	)
+	bridge.set_config({"serverUrl": "https://server.test"})
 	return bridge
 
 
@@ -188,7 +168,7 @@ func test_rejects_incompatible_protocol_and_missing_rps() -> void:
 func test_empty_server_url_uses_page_origin() -> void:
 	var bridge: BrowserBridge = FakeBridge.new()
 	bridge.origin_text = "https://same-origin.test"
-	bridge.set_config({"wireVersion": 1})
+	bridge.set_config({})
 	var fake = FakeContract.new()
 	var auth = FakeAuth.new()
 	auth.init_data_value = "init-alice"
@@ -205,7 +185,7 @@ func test_configuration_error_is_fatal_without_requests() -> void:
 	var app: SymposionApp = env.app
 	var fake = env.fake
 	var auth = env.auth
-	bridge.set_config({"wireVersion": "nope"})
+	bridge.set_config({"serverUrl": 42})
 	app = SymposionApp.new(bridge, fake, auth)
 	await app.start()
 	assert_eq(app.screen_kind, "fatal")
@@ -495,17 +475,7 @@ func test_reconnect_loads_completed_history_and_invitation() -> void:
 	var bridge: BrowserBridge = FakeBridge.new()
 	bridge.origin_text = "https://client.test"
 	bridge.path = "/tables/%s" % ids.table_id
-	(
-		bridge
-		. set_config(
-			{
-				"serverUrl": "https://server.test",
-				"publicUrl": "https://client.test",
-				"wireVersion": 1,
-				"telegramAuthPath": "/api/v1/auth/telegram",
-			}
-		)
-	)
+	bridge.set_config({"serverUrl": "https://server.test"})
 	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
 		FakeAuth.session_for("pt-alice", "Alice").data
 	)
