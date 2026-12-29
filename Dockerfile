@@ -30,15 +30,14 @@ LABEL org.opencontainers.image.title="symposion-client" \
       org.opencontainers.image.source="https://github.com/disafronov/symposion-client" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx.conf /etc/nginx/conf.d/symposion.conf
+COPY docker/compression.conf /etc/nginx/conf.d/compression.conf
 COPY docker/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /src/dist /usr/share/nginx/html
-COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/symposion-client-entrypoint
+COPY --chmod=755 docker/entrypoint.sh /docker-entrypoint.d/40-symposion-config.sh
 
 USER 101
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
-
-ENTRYPOINT ["/usr/local/bin/symposion-client-entrypoint"]
