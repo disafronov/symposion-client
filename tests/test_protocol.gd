@@ -9,6 +9,7 @@ func test_config_defaults_and_normalization() -> void:
 	assert_eq(config.public_url, "")
 	assert_eq(config.wire_version, 1)
 	assert_eq(config.telegram_auth_path, "/api/v1/auth/telegram")
+	assert_eq(config.telegram_app_url, "")
 
 	var custom := (
 		ClientConfig
@@ -21,6 +22,7 @@ func test_config_defaults_and_normalization() -> void:
 						"publicUrl": "https://client.test///",
 						"wireVersion": "2",
 						"telegramAuthPath": " /v1/auth/telegram ",
+						"telegramAppUrl": " https://t.me/symposion_bot/play/ ",
 					}
 				)
 			)
@@ -32,6 +34,16 @@ func test_config_defaults_and_normalization() -> void:
 	assert_eq(custom_config.public_url, "https://client.test")
 	assert_eq(custom_config.wire_version, 2)
 	assert_eq(custom_config.telegram_auth_path, "/v1/auth/telegram")
+	assert_eq(custom_config.telegram_app_url, "https://t.me/symposion_bot/play")
+
+	var main_app := ClientConfig.parse_json(
+		JSON.stringify({"telegramAppUrl": "https://t.me/symposion_bot"})
+	)
+	assert_true(main_app.ok)
+	assert_eq(
+		(main_app.get("config") as ClientConfig).telegram_app_url,
+		"https://t.me/symposion_bot",
+	)
 
 	var numeric := ClientConfig.parse_json(JSON.stringify({"wireVersion": 2}))
 	assert_true(numeric.ok)
@@ -51,6 +63,19 @@ func test_config_rejects_invalid_values() -> void:
 	)
 	assert_false(ClientConfig.parse_json(JSON.stringify({"publicUrl": "bad url"})).ok)
 	assert_false(ClientConfig.parse_json(JSON.stringify({"serverUrl": 42})).ok)
+	for app_url: Variant in [
+		"http://t.me/symposion_bot",
+		"https://evil.test/symposion_bot",
+		"https://t.me/",
+		"https://t.me/symposion_bot?startapp=x",
+		"https://t.me/symposion_bot/play/extra",
+		"https://t.me/symposion_bot/play#fragment",
+		"https://t.me/symposion_bot/play with space",
+		"https://t.me/symposion-bot",
+		42,
+	]:
+		var result := ClientConfig.parse_json(JSON.stringify({"telegramAppUrl": app_url}))
+		assert_false(result.ok, "telegram app url %s should be rejected" % str(app_url))
 
 
 func test_config_build_invite_url() -> void:
@@ -61,6 +86,30 @@ func test_config_build_invite_url() -> void:
 	assert_eq(
 		ClientConfig.build_invite_url("", "https://client.test", "token-1"),
 		"https://client.test/join/token-1",
+	)
+	assert_eq(
+		(
+			ClientConfig
+			. build_invite_url(
+				"https://client.test/",
+				"https://ignored.test",
+				"a/b?c",
+				"https://t.me/symposion_bot",
+			)
+		),
+		"https://t.me/symposion_bot?startapp=join_YS9iP2M",
+	)
+	assert_eq(
+		(
+			ClientConfig
+			. build_invite_url(
+				"https://client.test/",
+				"https://ignored.test",
+				"invite-token-1",
+				"https://t.me/symposion_bot/play/",
+			)
+		),
+		"https://t.me/symposion_bot/play?startapp=join_aW52aXRlLXRva2VuLTE",
 	)
 
 

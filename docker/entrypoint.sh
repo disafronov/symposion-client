@@ -7,6 +7,7 @@ SERVER_URL="${SYMPOSION_SERVER_URL:-}"
 PUBLIC_URL="${SYMPOSION_PUBLIC_URL:-}"
 WIRE_VERSION="${SYMPOSION_WIRE_VERSION:-1}"
 AUTH_PATH="${SYMPOSION_TELEGRAM_AUTH_PATH:-/api/v1/auth/telegram}"
+TELEGRAM_APP_URL="${SYMPOSION_TELEGRAM_APP_URL:-}"
 
 fail() {
     echo "symposion-client: $*" >&2
@@ -37,9 +38,26 @@ strip_trailing_slashes() {
 validate_value SYMPOSION_SERVER_URL "$SERVER_URL"
 validate_value SYMPOSION_PUBLIC_URL "$PUBLIC_URL"
 validate_value SYMPOSION_TELEGRAM_AUTH_PATH "$AUTH_PATH"
+validate_value SYMPOSION_TELEGRAM_APP_URL "$TELEGRAM_APP_URL"
 
 SERVER_URL="$(strip_trailing_slashes "$SERVER_URL")"
 PUBLIC_URL="$(strip_trailing_slashes "$PUBLIC_URL")"
+TELEGRAM_APP_URL="$(strip_trailing_slashes "$TELEGRAM_APP_URL")"
+
+if [ -n "$TELEGRAM_APP_URL" ]; then
+    case "$TELEGRAM_APP_URL" in
+        https://t.me/*) ;;
+        *)
+            fail "SYMPOSION_TELEGRAM_APP_URL must be a https://t.me/ link"
+            ;;
+    esac
+    telegram_app_path="${TELEGRAM_APP_URL#https://t.me/}"
+    case "$telegram_app_path" in
+        '' | /* | */ | */*/* | *[!A-Za-z0-9_/]*)
+            fail "SYMPOSION_TELEGRAM_APP_URL must point to a bot or a named Mini App"
+            ;;
+    esac
+fi
 
 case "$WIRE_VERSION" in
     ''|*[!0-9]*)
@@ -67,7 +85,7 @@ esac
 mkdir -p /tmp/symposion
 umask 022
 
-printf 'window.__SYMPOSION_CONFIG__ = {"serverUrl":"%s","publicUrl":"%s","wireVersion":%s,"telegramAuthPath":"%s"};\n' \
-    "$SERVER_URL" "$PUBLIC_URL" "$WIRE_VERSION" "$AUTH_PATH" > /tmp/symposion/config.js
+printf 'window.__SYMPOSION_CONFIG__ = {"serverUrl":"%s","publicUrl":"%s","wireVersion":%s,"telegramAuthPath":"%s","telegramAppUrl":"%s"};\n' \
+    "$SERVER_URL" "$PUBLIC_URL" "$WIRE_VERSION" "$AUTH_PATH" "$TELEGRAM_APP_URL" > /tmp/symposion/config.js
 
 exec nginx -g 'daemon off;'

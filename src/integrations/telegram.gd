@@ -34,6 +34,10 @@ func init_data() -> String:
 	return _bridge.telegram_init_data()
 
 
+func launch_invite_token() -> String:
+	return ClientRouter.parse_start_param(_bridge.telegram_start_param())
+
+
 func authenticate(init_data_value: String) -> ContractResult:
 	var trimmed := init_data_value.strip_edges()
 	if trimmed == "":

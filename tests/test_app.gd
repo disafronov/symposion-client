@@ -40,9 +40,20 @@ func _make_app(
 
 
 func _bob_app(fake: Object, path: String = "/") -> Dictionary:
+	var bridge: BrowserBridge = _bob_telegram_bridge(path)
+	var auth = FakeAuth.new()
+	auth.init_data_value = "init-bob"
+	auth.result = FakeAuth.session_for("pt-bob", "Bob")
+	var app := SymposionApp.new(bridge, fake, auth)
+	return {"app": app, "bridge": bridge, "auth": auth}
+
+
+func _bob_telegram_bridge(path: String = "/", start_param: String = "") -> BrowserBridge:
 	var bridge: BrowserBridge = FakeBridge.new()
 	bridge.origin_text = "https://client.test"
 	bridge.path = path
+	bridge.init_data = "init-bob"
+	bridge.start_param = start_param
 	(
 		bridge
 		. set_config(
@@ -54,11 +65,15 @@ func _bob_app(fake: Object, path: String = "/") -> Dictionary:
 			}
 		)
 	)
-	var auth = FakeAuth.new()
-	auth.init_data_value = "init-bob"
-	auth.result = FakeAuth.session_for("pt-bob", "Bob")
-	var app := SymposionApp.new(bridge, fake, auth)
-	return {"app": app, "bridge": bridge, "auth": auth}
+	return bridge
+
+
+func _accept_request_count(fake: Object) -> int:
+	var count := 0
+	for request: Dictionary in fake.requests:
+		if str(request.get("url", "")).ends_with("/v1/invitations/accept"):
+			count += 1
+	return count
 
 
 func _setup_game(
@@ -349,6 +364,73 @@ func test_join_via_link_and_home_form() -> void:
 	assert_eq(form_app.screen_kind, "table")
 	assert_eq(form_bridge.path, "/tables/tbl-1")
 	assert_true(form_bridge.push_paths.has("/join/invite-token-1"))
+
+
+func test_telegram_launch_invite_joins_cold_start_once() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bridge := _bob_telegram_bridge("/", ClientRouter.invite_start_param("invite-token-1"))
+	var app := SymposionApp.new(bridge, fake)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(bridge.path, "/tables/tbl-1")
+	assert_ne(bridge.storage_get(SessionStore.STORAGE_KEY), "")
+	var accepted_once := _accept_request_count(fake)
+	assert_eq(accepted_once, 1)
+
+	await app.navigate_home()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(bridge.path, "/")
+	await app.resolve_route()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(_accept_request_count(fake), accepted_once)
+
+
+func test_telegram_launch_invite_uses_existing_session() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bridge := _bob_telegram_bridge("/", ClientRouter.invite_start_param("invite-token-1"))
+	bridge.init_data = ""
+	bridge.storage[SessionStore.STORAGE_KEY] = JSON.stringify(
+		FakeAuth.session_for("pt-bob", "Bob").data
+	)
+	var app := SymposionApp.new(bridge, fake)
+	await app.start()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), "tbl-1")
+	assert_eq(_accept_request_count(fake), 1)
+	for request: Dictionary in fake.requests:
+		assert_false(
+			str(request.get("url", "")).ends_with("/api/v1/auth/telegram"),
+			"existing session must not authenticate again",
+		)
+
+
+func test_invalid_telegram_launch_invite_is_ignored() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+
+	var bridge := _bob_telegram_bridge("/", "join_not-valid!")
+	var app := SymposionApp.new(bridge, fake)
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	assert_eq(bridge.path, "/")
+	assert_eq(_accept_request_count(fake), 0)
 
 
 func test_join_error_and_navigation_home() -> void:

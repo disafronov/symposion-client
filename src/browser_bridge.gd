@@ -34,6 +34,10 @@ func telegram_init_data() -> String:
 	return ""
 
 
+func telegram_start_param() -> String:
+	return ""
+
+
 func activate_telegram() -> void:
 	pass
 

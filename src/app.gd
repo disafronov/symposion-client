@@ -29,6 +29,8 @@ var invite_value := ""
 var busy := false
 
 var _polling := false
+var _launch_invite_token := ""
+var _launch_token_loaded := false
 
 
 func _init(
@@ -76,8 +78,14 @@ func resolve_route() -> void:
 	if session.is_empty():
 		_set_auth("")
 		return
+	var launch_token := _launch_invite_token
+	_launch_invite_token = ""
 	var route := ClientRouter.parse_route(bridge.current_path())
-	match str(route.get("name", "not_found")):
+	var route_name := str(route.get("name", "not_found"))
+	if route_name == "home" and launch_token != "":
+		await _join_table(launch_token)
+		return
+	match route_name:
 		"home":
 			_set_screen("home", "", "")
 		"join":
@@ -375,7 +383,9 @@ func _error_message(result: ContractResult) -> String:
 func invite_url() -> String:
 	if invitation_token == "":
 		return ""
-	return ClientConfig.build_invite_url(config.public_url, bridge.origin(), invitation_token)
+	return ClientConfig.build_invite_url(
+		config.public_url, bridge.origin(), invitation_token, config.telegram_app_url
+	)
 
 
 func self_participant_id() -> String:
@@ -416,6 +426,9 @@ func _boot() -> void:
 		_set_fatal("Configuration error", config_error)
 		return
 	auth_channel.activate()
+	if not _launch_token_loaded:
+		_launch_invite_token = auth_channel.launch_invite_token()
+		_launch_token_loaded = true
 	session = SessionStore.load_session(bridge)
 	client.set_token(str(session.get("access_token", "")))
 	var protocol_result: ContractResult = await client.protocol()

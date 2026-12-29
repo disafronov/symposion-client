@@ -94,6 +94,32 @@ func test_home_ui_creates_table_and_renders_invite_qr() -> void:
 	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
 	assert_not_null(link_input)
 	assert_eq(link_input.text, "https://client.test/join/invite-token-1")
+	assert_eq(env.bridge.qr_texts[-1], "https://client.test/join/invite-token-1")
+	var qr := ui.find_child("InviteQR", true, false) as TextureRect
+	assert_not_null(qr)
+	assert_not_null(qr.texture)
+
+
+func test_telegram_deep_link_invite_and_qr_target() -> void:
+	var env := _ui_env(
+		"/",
+		"init-alice",
+		"pt-alice",
+		"Alice",
+		{"telegramAppUrl": "https://t.me/symposion_bot/play"}
+	)
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var bridge: BrowserBridge = env.bridge
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	var expected := "https://t.me/symposion_bot/play?startapp=join_aW52aXRlLXRva2VuLTE"
+	assert_eq(app.invite_url(), expected)
+	var link_input := ui.find_child("InviteLinkInput", true, false) as LineEdit
+	assert_not_null(link_input)
+	assert_eq(link_input.text, expected)
+	assert_eq(bridge.qr_texts[-1], expected)
 	var qr := ui.find_child("InviteQR", true, false) as TextureRect
 	assert_not_null(qr)
 	assert_not_null(qr.texture)
