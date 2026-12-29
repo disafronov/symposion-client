@@ -248,7 +248,7 @@ func _render_table() -> void:
 			continue
 		var member: Dictionary = member_value
 		var participant_id := str(member.get("participant_id", ""))
-		var line := _member_label(participant_id, me)
+		var line := _profile_label(participant_id, me)
 		if str(member.get("role", "")) == "organizer":
 			line += " (organizer)"
 		var member_label := _add_label(table_card, line, COLOR_INK)
@@ -434,7 +434,7 @@ func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_clos
 				continue
 			var player: Dictionary = player_value
 			var player_id := str(player.get("participant_id", ""))
-			var player_text := _member_label(player_id, me)
+			var player_text := _profile_label(player_id, me)
 			if is_rps:
 				var player_status := _player_status(player, game, me)
 				if player_status != "":
@@ -598,8 +598,35 @@ func _player_status(player: Dictionary, game: Dictionary, me: String) -> String:
 	return status
 
 
-func _member_label(participant_id: String, me: String) -> String:
-	return "You" if participant_id == me else participant_id
+func _profile_label(participant_id: String, me: String) -> String:
+	var member := _table_member(participant_id)
+	var display_name := _profile_text(member, "display_name")
+	var username := _profile_text(member, "username")
+	if display_name == "" and username == "":
+		return "You" if participant_id == me else participant_id
+	var label := display_name
+	if label == "":
+		label = "You" if participant_id == me else participant_id
+	if username != "":
+		label = "%s (@%s)" % [label, username]
+	return label
+
+
+func _table_member(participant_id: String) -> Dictionary:
+	for member_value: Variant in app.table.get("members", []):
+		if (
+			typeof(member_value) == TYPE_DICTIONARY
+			and str(member_value.get("participant_id", "")) == participant_id
+		):
+			return member_value
+	return {}
+
+
+func _profile_text(member: Dictionary, field: String) -> String:
+	var value: Variant = member.get(field)
+	if typeof(value) != TYPE_STRING:
+		return ""
+	return String(value).strip_edges()
 
 
 func _add_card() -> VBoxContainer:
