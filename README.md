@@ -118,9 +118,15 @@ members, invitation/QR and game state).
     the member on the table with a diagnostic notice;
   - the organizer can close the table with `POST /v1/tables/{table_id}/close`
     after an explicit confirmation; closing is terminal, revokes invitations and
-    cancels open or active games on the server, and the client refreshes the
-    resulting closed table and cancelled game state; the organizer cannot leave
-    and must close instead (there is no organizer transfer);
+    cancels open or active games on the server; the organizer cannot leave and
+    must close instead (there is no organizer transfer);
+  - after a successful close, a remote closure observed by a participant, or
+    direct navigation to a closed table, the client clears table, game and
+    invitation state, replaces the route with Home, refreshes My tables and
+    shows a table-closed notice instead of a closed table or cancelled game
+    screen. Session epoch guards discard stale in-flight responses and polling
+    cannot restore the closed table. Closing or cancelling a game alone keeps
+    everyone on the open table;
   - the Home control only navigates and never leaves the table.
 - At startup the client calls public `GET /v1/protocol` and verifies
   `wire_version` matches the client protocol version (`1`) and
@@ -324,20 +330,23 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   choices before reveal, explicit organizer reveal, reveal rejection before all
   submissions, organizer table authority independent of game role, no
   winner/outcome fields, repeat play, reconnect from completed history, member
-  leave success/conflict, organizer leave guard and close refresh, non-organizer
-  close guard, closed table guards, session expiry, 401 re-authentication
+  leave success/conflict, organizer leave guard and close returning to My
+  tables, non-organizer close guard, remote table closure for participants,
+  closed direct route redirect, game-only cancellation keeping the open table,
+  stale in-flight poll protection, session expiry, 401 re-authentication
   recovery, explicit session reset clearing account state and ignoring
   in-flight poll results, and polling recovery;
 - UI screens: always-accessible `Reset session` action on normal and error
-  screens, table name with public identifier heading and closed indicator,
-  organizer rename input/button, three Rock/Paper/Scissors controls,
-  organizer-only reveal and start controls (including an observing organizer),
-  non-organizer hiding of organizer controls including rename, member leave
-  action and conflict notice, organizer close confirmation/cancel/failure flow,
-  completed choice visualization without outcome calculation, safe unknown
-  game-type rendering, Telegram member names and usernames with absent-username
-  and missing-profile fallbacks, invite link/QR with web fallback and Telegram
-  deep-link targets, closed table and auth/fatal/join-error screens.
+  screens, table name with public identifier heading, organizer rename
+  input/button, three Rock/Paper/Scissors controls, organizer-only reveal and
+  start controls (including an observing organizer), non-organizer hiding of
+  organizer controls including rename, member leave action and conflict notice,
+  organizer close confirmation/cancel/failure flow and table-closed notice back
+  on Home, completed choice visualization without outcome calculation, safe
+  unknown game-type rendering, Telegram member names and usernames with
+  absent-username and missing-profile fallbacks, invite link/QR with web fallback
+  and Telegram deep-link targets, My tables states, and auth/fatal/join-error
+  screens.
 
 Docker Engine is not required for `make test`; the export can be checked
 locally with `make build check-export`, while image publication is left to the

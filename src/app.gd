@@ -19,6 +19,7 @@ const MESSAGE_TELEGRAM_CREDENTIAL_MISSING := (
 	+ "Close and reopen this Mini App from Telegram to sign in again."
 )
 const MESSAGE_OPEN_IN_TELEGRAM := "Open this page inside Telegram to sign in."
+const MESSAGE_TABLE_CLOSED := "This table is closed."
 
 var bridge: BrowserBridge
 var transport: Object
@@ -124,11 +125,11 @@ func resolve_route() -> void:
 			_set_screen("not_found", "", "")
 
 
-func _show_home() -> void:
+func _show_home(message: String = "") -> void:
 	my_tables = []
 	my_tables_error = ""
 	my_tables_loading = true
-	_set_screen("home", "", "")
+	_set_screen("home", "", message)
 	await _load_my_tables()
 
 
@@ -209,6 +210,9 @@ func _load_table(table_id: String) -> void:
 		if _handle_unauthorized(table_result):
 			return
 		_set_fatal("Cannot load table", _error_message(table_result))
+		return
+	if str(table_result.data.get("status", "")) == "closed":
+		await _return_home_after_table_closed()
 		return
 	table = table_result.data
 	var game_result: ContractResult = await _fetch_visible_game(table, {})
@@ -324,7 +328,7 @@ func leave_table() -> void:
 	await navigate_home()
 
 
-## Closes the table as the organizer and refreshes the server-cancelled game state.
+## Closes the table as the organizer and returns to My tables.
 func close_table() -> void:
 	if busy or table.is_empty() or not _is_organizer():
 		return
@@ -349,23 +353,7 @@ func close_table() -> void:
 		return
 	if table.is_empty() or str(table.get("table_id", "")) != table_id:
 		return
-	table = result.data
-	invitation_token = ""
-	var game_result: ContractResult = await _fetch_visible_game(table, {})
-	if epoch != _state_epoch:
-		return
-	if not game_result.ok:
-		if _handle_unauthorized(game_result):
-			return
-		game = {}
-		notice = _error_message(game_result)
-		emit_signal("changed")
-		return
-	game = game_result.data
-	notice = ""
-	poll_error = ""
-	emit_signal("changed")
-	await _load_my_tables()
+	await _return_home_after_table_closed()
 
 
 func create_invitation() -> void:
@@ -796,6 +784,9 @@ func _poll_inner(epoch: int) -> void:
 		return
 	if screen_kind != "table" or str(table.get("table_id", "")) != table_id:
 		return
+	if str(table_result.data.get("status", "")) == "closed":
+		await _return_home_after_table_closed()
+		return
 	var game_result: ContractResult = await _fetch_visible_game(table_result.data, game)
 	if epoch != _state_epoch:
 		return
@@ -831,6 +822,9 @@ func _refresh_table_quietly(table_id: String) -> bool:
 		return false
 	if table.is_empty() or str(table.get("table_id", "")) != table_id:
 		return false
+	if str(table_result.data.get("status", "")) == "closed":
+		await _return_home_after_table_closed()
+		return false
 	var game_result: ContractResult = await _fetch_visible_game(table_result.data, game)
 	if epoch != _state_epoch:
 		return false
@@ -841,6 +835,21 @@ func _refresh_table_quietly(table_id: String) -> bool:
 	game = game_result.data
 	poll_error = ""
 	return true
+
+
+## Clears table state and returns to My tables after a table closes, either
+## locally or through a refresh. The epoch guard drops stale in-flight results.
+func _return_home_after_table_closed() -> void:
+	_state_epoch += 1
+	table = {}
+	game = {}
+	invitation_token = ""
+	busy = false
+	notice = ""
+	poll_error = ""
+	_polling = false
+	bridge.replace_path("/")
+	await _show_home(MESSAGE_TABLE_CLOSED)
 
 
 func _apply_game(new_game: Dictionary) -> void:
