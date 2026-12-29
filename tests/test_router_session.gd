@@ -32,6 +32,30 @@ func test_router_extracts_invite_codes() -> void:
 	assert_eq(ClientRouter.table_path("a/b"), "/tables/a%2Fb")
 
 
+func test_router_encodes_and_parses_telegram_start_param() -> void:
+	assert_eq(ClientRouter.invite_start_param("invite-token-1"), "join_aW52aXRlLXRva2VuLTE")
+	assert_eq(ClientRouter.invite_start_param("a/b?c"), "join_YS9iP2M")
+	assert_eq(ClientRouter.invite_start_param(""), "")
+	for token: String in ["invite-token-1", "a/b?c", "  padded token  ", "кириллица"]:
+		var payload := ClientRouter.invite_start_param(token)
+		assert_eq(ClientRouter.parse_start_param(payload), token)
+	for payload: String in [
+		"",
+		"invite-token-1",
+		" join_aW52aXRlLXRva2VuLTE",
+		"join_",
+		"join_invalid!",
+		"join_A",
+		"join_aW52aXRlLXRva2VuLTE=",
+		"join__w",
+	]:
+		assert_eq(
+			ClientRouter.parse_start_param(payload),
+			"",
+			"invalid start param %s should be rejected" % payload,
+		)
+
+
 func test_session_store_round_trip_and_expiry() -> void:
 	var bridge: BrowserBridge = FakeBridge.new()
 	var session := {

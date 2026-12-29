@@ -48,6 +48,35 @@
 		return "";
 	}
 
+	function telegramStartParam() {
+		var webApp = telegramWebApp();
+		if (
+			webApp &&
+			webApp.initDataUnsafe &&
+			typeof webApp.initDataUnsafe.start_param === "string"
+		) {
+			return webApp.initDataUnsafe.start_param;
+		}
+		try {
+			var fromQuery = new URLSearchParams(window.location.search).get(
+				"tgWebAppStartParam"
+			);
+			if (fromQuery) {
+				return fromQuery;
+			}
+			var hash = window.location.hash.startsWith("#")
+				? window.location.hash.slice(1)
+				: "";
+			var fromHash = new URLSearchParams(hash).get("tgWebAppStartParam");
+			if (fromHash) {
+				return fromHash;
+			}
+		} catch (error) {
+			return "";
+		}
+		return "";
+	}
+
 	function activateTelegram() {
 		var webApp = telegramWebApp();
 		if (!webApp) {
@@ -155,6 +184,7 @@
 	window.SymposionClient = {
 		configJson: configJson,
 		telegramInitData: telegramInitData,
+		telegramStartParam: telegramStartParam,
 		activateTelegram: activateTelegram,
 		storageGet: storageGet,
 		storageSet: storageSet,

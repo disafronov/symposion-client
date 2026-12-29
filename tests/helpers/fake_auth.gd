@@ -4,6 +4,7 @@ extends AuthChannel
 ## domain protocol boundary just like production integrations do.
 
 var init_data_value := ""
+var launch_invite_token_value := ""
 var result: ContractResult = ContractResult.failure(0, "invalid_request", "unset")
 var activate_calls := 0
 var authenticate_calls: Array[String] = []
@@ -15,6 +16,10 @@ func activate() -> void:
 
 func init_data() -> String:
 	return init_data_value
+
+
+func launch_invite_token() -> String:
+	return launch_invite_token_value
 
 
 func authenticate(init_data: String) -> ContractResult:

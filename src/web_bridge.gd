@@ -62,6 +62,10 @@ func telegram_init_data() -> String:
 	return _eval_string("window.SymposionClient ? window.SymposionClient.telegramInitData() : ''")
 
 
+func telegram_start_param() -> String:
+	return _eval_string("window.SymposionClient ? window.SymposionClient.telegramStartParam() : ''")
+
+
 func activate_telegram() -> void:
 	JavaScriptBridge.eval(
 		"window.SymposionClient && window.SymposionClient.activateTelegram()", true

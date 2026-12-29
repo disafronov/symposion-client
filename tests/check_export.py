@@ -17,8 +17,8 @@ REQUIRED_FILES = (
 )
 
 REQUIRED_HTML = (
-    "/config.js",
     "https://telegram.org/js/telegram-web-app.js",
+    "/config.js",
     "/qrcode.js",
     "/symposion.js",
 )
@@ -35,9 +35,17 @@ def main() -> int:
     index = dist / "index.html"
     if index.is_file():
         html = index.read_text(encoding="utf-8")
+        positions: list[int] = []
         for needle in REQUIRED_HTML:
-            if needle not in html:
+            position = html.find(needle)
+            if position < 0:
                 errors.append(f"index.html is missing integration script {needle}")
+            positions.append(position)
+        if all(position >= 0 for position in positions) and positions != sorted(positions):
+            errors.append(
+                "index.html integration scripts are out of order: "
+                "telegram-web-app.js must load before other scripts"
+            )
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)

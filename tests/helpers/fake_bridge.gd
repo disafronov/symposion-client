@@ -6,7 +6,9 @@ var config_text := "{}"
 var path := "/"
 var origin_text := ""
 var init_data := ""
+var start_param := ""
 var qr_url := ""
+var qr_texts: Array[String] = []
 var storage: Dictionary = {}
 var push_paths: Array[String] = []
 var replace_paths: Array[String] = []
@@ -51,6 +53,10 @@ func telegram_init_data() -> String:
 	return init_data
 
 
+func telegram_start_param() -> String:
+	return start_param
+
+
 func activate_telegram() -> void:
 	activate_calls += 1
 
@@ -67,5 +73,6 @@ func storage_remove(key: String) -> void:
 	storage.erase(key)
 
 
-func qr_data_url(_text: String) -> String:
+func qr_data_url(text: String) -> String:
+	qr_texts.append(text)
 	return qr_url

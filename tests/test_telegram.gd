@@ -59,6 +59,19 @@ func test_telegram_adapter_errors_and_custom_path() -> void:
 	assert_eq(invalid.code, "invalid_response")
 
 
+func test_telegram_adapter_parses_start_param() -> void:
+	var bridge: BrowserBridge = FakeBridge.new()
+	var fake = FakeContract.new()
+	var adapter := TelegramIntegration.new(bridge, fake, "https://server.test")
+	assert_eq(adapter.launch_invite_token(), "")
+	bridge.start_param = ClientRouter.invite_start_param("invite-token-1")
+	assert_eq(adapter.launch_invite_token(), "invite-token-1")
+	bridge.start_param = "other_aW52aXRlLXRva2VuLTE"
+	assert_eq(adapter.launch_invite_token(), "")
+	bridge.start_param = "join_not valid"
+	assert_eq(adapter.launch_invite_token(), "")
+
+
 func test_qr_provider_renders_png_texture_and_caches() -> void:
 	var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
 	image.fill(Color.WHITE)
@@ -88,6 +101,7 @@ func test_default_browser_bridge_is_a_safe_no_op() -> void:
 	assert_eq(bridge.current_path(), "/")
 	assert_eq(bridge.origin(), "")
 	assert_eq(bridge.telegram_init_data(), "")
+	assert_eq(bridge.telegram_start_param(), "")
 	assert_eq(bridge.storage_get("key"), "")
 	assert_eq(bridge.qr_data_url("text"), "")
 	assert_false(bridge.consume_path_change())

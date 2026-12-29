@@ -4,6 +4,9 @@ extends RefCounted
 ## Path-based routes and invite-link parsing. Hash fragments stay free for
 ## Telegram launch data.
 
+const START_PARAM_PREFIX := "join_"
+const BASE64URL_PATTERN := "^[A-Za-z0-9_-]+$"
+
 
 static func _decode_segment(segment: String) -> String:
 	var index := 0
@@ -59,6 +62,46 @@ static func extract_invite_code(input: String) -> String:
 
 static func invite_path(token: String) -> String:
 	return "/join/" + token.uri_encode()
+
+
+static func invite_start_param(token: String) -> String:
+	if token == "":
+		return ""
+	return START_PARAM_PREFIX + _base64url_encode(token.to_utf8_buffer())
+
+
+static func parse_start_param(payload: String) -> String:
+	if not payload.begins_with(START_PARAM_PREFIX):
+		return ""
+	var encoded := payload.substr(START_PARAM_PREFIX.length())
+	if encoded == "" or encoded.length() % 4 == 1:
+		return ""
+	var regex := RegEx.new()
+	regex.compile(BASE64URL_PATTERN)
+	if regex.search(encoded) == null:
+		return ""
+	var bytes := _base64url_decode(encoded)
+	if bytes.is_empty() or _base64url_encode(bytes) != encoded:
+		return ""
+	var token := bytes.get_string_from_utf8()
+	if token == "" or token.to_utf8_buffer() != bytes:
+		return ""
+	return token
+
+
+static func _base64url_encode(bytes: PackedByteArray) -> String:
+	var encoded := Marshalls.raw_to_base64(bytes)
+	encoded = encoded.replace("+", "-").replace("/", "_")
+	while encoded.ends_with("="):
+		encoded = encoded.left(-1)
+	return encoded
+
+
+static func _base64url_decode(encoded: String) -> PackedByteArray:
+	var padded := encoded.replace("-", "+").replace("_", "/")
+	while padded.length() % 4 != 0:
+		padded += "="
+	return Marshalls.base64_to_raw(padded)
 
 
 static func table_path(table_id: String) -> String:
