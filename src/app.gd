@@ -52,7 +52,7 @@ func _init(
 		auth_channel = p_auth_channel
 	else:
 		auth_channel = TelegramIntegration.new(
-			bridge, transport, effective_server_url, config.telegram_auth_path
+			bridge, transport, effective_server_url
 		)
 
 
@@ -384,7 +384,7 @@ func invite_url() -> String:
 	if invitation_token == "":
 		return ""
 	return ClientConfig.build_invite_url(
-		config.public_url, bridge.origin(), invitation_token, config.telegram_app_url
+		bridge.origin(), invitation_token, config.telegram_app_url
 	)
 
 
@@ -436,7 +436,7 @@ func _boot() -> void:
 		_set_fatal("Cannot reach the server", _error_message(protocol_result))
 		return
 	protocol_info = protocol_result.data
-	var compatibility := ContractProtocol.check_protocol(protocol_info, config.wire_version)
+	var compatibility := ContractProtocol.check_protocol(protocol_info, ContractProtocol.WIRE_VERSION)
 	if not compatibility.compatible:
 		_set_fatal("Incompatible server protocol", str(compatibility.message))
 		return
