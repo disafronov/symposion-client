@@ -1,8 +1,8 @@
 class_name ContractClient
 extends RefCounted
 
-## Thin bearer-authenticated client for the Symposion `/v1` wire protocol.
-## It never interprets Telegram data and never calculates game outcomes.
+## Thin bearer-authenticated client for the Symposion `/v3` wire protocol.
+## It never interprets Telegram data and never calculates outcomes.
 
 var _transport: Object
 var _server_url := ""
@@ -56,7 +56,7 @@ func rename_table(table_id: String, table_name: String) -> ContractResult:
 	return _validated(raw, ContractValidate.expect_table_view(raw.data))
 
 
-## Removes a table member; a non-organizer removes only itself to leave.
+## Removes a table member; a member removes itself to leave.
 func remove_member(table_id: String, participant_id: String) -> ContractResult:
 	return await _request_authed(
 		"DELETE",
@@ -64,7 +64,7 @@ func remove_member(table_id: String, participant_id: String) -> ContractResult:
 	)
 
 
-## Closes a table as the organizer and returns the closed table view.
+## Closes a table as the host and returns the closed table view.
 func close_table(table_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"POST", "/tables/%s/close" % table_id.uri_encode()
@@ -99,79 +99,73 @@ func accept_invitation(token: String) -> ContractResult:
 	return _validated(raw, ContractValidate.expect_table_view(raw.data))
 
 
-func list_games(table_id: String) -> ContractResult:
+func list_requests(table_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
-		"GET", "/tables/%s/games" % table_id.uri_encode()
+		"GET", "/tables/%s/requests" % table_id.uri_encode()
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_list(raw.data))
+	return _validated(raw, ContractValidate.expect_request_list(raw.data))
 
 
-func get_game(table_id: String, game_id: String) -> ContractResult:
+func get_request(table_id: String, request_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"GET",
-		"/tables/%s/games/%s" % [table_id.uri_encode(), game_id.uri_encode()],
+		"/tables/%s/requests/%s" % [table_id.uri_encode(), request_id.uri_encode()],
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
 
 
-func create_game(table_id: String, game_type: String) -> ContractResult:
+func create_request(table_id: String, payload: Dictionary) -> ContractResult:
+	var raw: ContractResult = await _request_authed(
+		"POST", "/tables/%s/requests" % table_id.uri_encode(), payload
+	)
+	if not raw.ok:
+		return raw
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
+
+
+func submit_response(table_id: String, request_id: String, content: Dictionary) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"POST",
-		"/tables/%s/games" % table_id.uri_encode(),
-		{"game_type": game_type},
+		"/tables/%s/requests/%s/responses" % [table_id.uri_encode(), request_id.uri_encode()],
+		{"content": content},
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
 
 
-func join_game(table_id: String, game_id: String) -> ContractResult:
+func close_request(table_id: String, request_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"POST",
-		"/tables/%s/games/%s/players" % [table_id.uri_encode(), game_id.uri_encode()],
+		"/tables/%s/requests/%s/close" % [table_id.uri_encode(), request_id.uri_encode()],
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
 
 
-func start_game(table_id: String, game_id: String) -> ContractResult:
+func reveal_request(table_id: String, request_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"POST",
-		"/tables/%s/games/%s/start" % [table_id.uri_encode(), game_id.uri_encode()],
+		"/tables/%s/requests/%s/reveal" % [table_id.uri_encode(), request_id.uri_encode()],
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
 
 
-func submit_choice(table_id: String, game_id: String, choice: String) -> ContractResult:
+func cancel_request(table_id: String, request_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"POST",
-		"/tables/%s/games/%s/actions" % [table_id.uri_encode(), game_id.uri_encode()],
-		{
-			"game_type": ContractProtocol.RPS_GAME_TYPE,
-			"action": "choose",
-			"choice": choice,
-		},
+		"/tables/%s/requests/%s/cancel" % [table_id.uri_encode(), request_id.uri_encode()],
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
-
-
-func reveal_game(table_id: String, game_id: String) -> ContractResult:
-	var raw: ContractResult = await _request_authed(
-		"POST",
-		"/tables/%s/games/%s/reveal" % [table_id.uri_encode(), game_id.uri_encode()],
-	)
-	if not raw.ok:
-		return raw
-	return _validated(raw, ContractValidate.expect_rps_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_request_view(raw.data))
 
 
 func _request_authed(method: String, path: String, body: Variant = null) -> ContractResult:
