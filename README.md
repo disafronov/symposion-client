@@ -111,6 +111,11 @@ members, invitation/QR and game state).
   handled safely without misinterpreting them; only `rock_paper_scissors` is
   offered in the UI. Conflict responses require a reason, and unknown reasons
   fall back to the server diagnostic message.
+- Table member entries preserve the additive Telegram `display_name` and
+  nullable `username` profile fields when present. Member lists render the
+  display name and username instead of opaque participant ids; game player
+  labels resolve the same profile data from the table members and fall back to
+  `You` for self or the raw id only when the profile is missing.
 
 ## Configuration
 
@@ -255,10 +260,10 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   payload encoding/validation for legacy and current payloads;
 - session persistence, expiry and corrupt storage handling;
 - the `/v1` contract adapter: paths, bodies including the `game_type` action
-  discriminator and table rename request, bearer separation, table names and
-  public identifiers, error envelope and conflict reasons, malformed responses,
-  unknown fields, generic future game views, unknown error codes/reasons and
-  URL encoding;
+  discriminator and table rename request, bearer separation, table names,
+  public identifiers and additive member profile fields, error envelope and
+  conflict reasons, malformed responses, unknown fields, generic future game
+  views, unknown error codes/reasons and URL encoding;
 - Telegram as an isolated identity channel, launch start-parameter parsing and
   QR rendering;
 - app state flows: Telegram channel auth, Telegram invitation deep-link cold
@@ -278,8 +283,9 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   non-organizer hiding of organizer controls including rename, member leave
   action and conflict notice, organizer close confirmation/cancel/failure flow,
   completed choice visualization without outcome calculation, safe unknown
-  game-type rendering, invite link/QR with web fallback and Telegram deep-link
-  targets, closed table and auth/fatal/join-error screens.
+  game-type rendering, Telegram member names and usernames with absent-username
+  and missing-profile fallbacks, invite link/QR with web fallback and Telegram
+  deep-link targets, closed table and auth/fatal/join-error screens.
 
 Docker Engine is not required for `make test`; the export can be checked
 locally with `make build check-export`, while image publication is left to the

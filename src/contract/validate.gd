@@ -168,7 +168,18 @@ static func expect_table_view(value: Variant) -> Dictionary:
 		var role: Variant = member_record.get("role")
 		if participant_id == "" or typeof(role) != TYPE_STRING or not MEMBER_ROLES.has(role):
 			return _invalid("table")
-		members.append({"participant_id": participant_id, "role": String(role)})
+		var member := {"participant_id": participant_id, "role": String(role)}
+		if member_record.has("display_name"):
+			var display_name: Variant = member_record.get("display_name")
+			if typeof(display_name) != TYPE_STRING:
+				return _invalid("table")
+			member["display_name"] = String(display_name)
+		if member_record.has("username"):
+			var username: Variant = member_record.get("username")
+			if username != null and typeof(username) != TYPE_STRING:
+				return _invalid("table")
+			member["username"] = username
+		members.append(member)
 	if not record.has("current_game_id"):
 		return _invalid("table")
 	var current_game: Variant = record.get("current_game_id")

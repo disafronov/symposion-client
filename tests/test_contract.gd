@@ -335,6 +335,76 @@ func test_validators_ignore_unknown_fields_and_enforce_required_ones() -> void:
 		)
 	)
 
+	var profiles := (
+		ContractValidate
+		. expect_table_view(
+			{
+				"table_id": "tbl-1",
+				"name": "Friday Games",
+				"public_id": "A7F2",
+				"status": "open",
+				"organizer_id": "pt-alice",
+				"members":
+				[
+					{
+						"participant_id": "pt-alice",
+						"role": "organizer",
+						"display_name": "Alice Wonder",
+						"username": "alice_w",
+					},
+					{"participant_id": "pt-bob", "role": "member", "display_name": "Bob"},
+					{"participant_id": "pt-carol", "role": "member", "username": null},
+					{"participant_id": "pt-dave", "role": "member"},
+				],
+				"current_game_id": null,
+			}
+		)
+	)
+	assert_true(profiles.ok)
+	assert_eq(profiles.value.members[0].get("display_name"), "Alice Wonder")
+	assert_eq(profiles.value.members[0].get("username"), "alice_w")
+	assert_eq(profiles.value.members[1].get("display_name"), "Bob")
+	assert_false(profiles.value.members[1].has("username"))
+	assert_eq(profiles.value.members[2].get("username"), null)
+	assert_false(profiles.value.members[2].has("display_name"))
+	assert_eq(profiles.value.members[3], {"participant_id": "pt-dave", "role": "member"})
+	assert_false(
+		(
+			ContractValidate
+			. expect_table_view(
+				{
+					"table_id": "tbl-1",
+					"name": "Friday Games",
+					"public_id": "A7F2",
+					"status": "open",
+					"organizer_id": "pt-alice",
+					"members":
+					[{"participant_id": "pt-alice", "role": "organizer", "display_name": 42}],
+					"current_game_id": null,
+				}
+			)
+			. ok
+		)
+	)
+	assert_false(
+		(
+			ContractValidate
+			. expect_table_view(
+				{
+					"table_id": "tbl-1",
+					"name": "Friday Games",
+					"public_id": "A7F2",
+					"status": "open",
+					"organizer_id": "pt-alice",
+					"members":
+					[{"participant_id": "pt-alice", "role": "organizer", "username": 42}],
+					"current_game_id": null,
+				}
+			)
+			. ok
+		)
+	)
+
 	var game := (
 		ContractValidate
 		. expect_game_view(
