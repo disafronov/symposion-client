@@ -692,6 +692,7 @@ func test_member_leave_clears_context_only_after_success() -> void:
 	await bob_app.resolve_route()
 	assert_eq(bob_app.screen_kind, "table")
 
+	var requests_before_leave: int = fake.requests.size()
 	await bob_app.leave_table()
 	assert_eq(bob_app.screen_kind, "home")
 	assert_eq(bob_bridge.path, "/")
@@ -700,10 +701,17 @@ func test_member_leave_clears_context_only_after_success() -> void:
 	assert_eq(bob_app.invitation_token, "")
 	assert_eq(bob_app.notice, "")
 	assert_eq(bob_app.poll_error, "")
-	assert_eq(fake.requests[-1].method, "DELETE")
-	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/members/pt-bob")
+	assert_eq(fake.requests[requests_before_leave].method, "DELETE")
+	assert_eq(
+		fake.requests[requests_before_leave].url,
+		"https://server.test/v1/tables/tbl-1/members/pt-bob",
+	)
+	assert_eq(fake.requests[requests_before_leave].token, "token-pt-bob")
+	assert_null(fake.requests[requests_before_leave].body)
+	assert_eq(fake.requests[-1].method, "GET")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables")
 	assert_eq(fake.requests[-1].token, "token-pt-bob")
-	assert_null(fake.requests[-1].body)
+	assert_true(bob_app.my_tables.is_empty())
 	var former_member: ContractResult = fake.api(
 		"GET", "/v1/tables/tbl-1", fake.token_for("pt-bob")
 	)
@@ -839,6 +847,157 @@ func test_non_organizer_close_is_not_sent_and_errors_keep_table() -> void:
 	assert_eq(organizer_app.table.get("status"), "open")
 	assert_eq(organizer_app.screen_kind, "table")
 	assert_eq(organizer_app.notice, "temporarily down")
+
+
+func test_home_lists_server_tables_and_navigates_without_invite() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	assert_true(app.my_tables.is_empty())
+	assert_false(app.my_tables_loading)
+	assert_eq(app.my_tables_error, "")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables")
+	assert_eq(fake.requests[-1].token, "token-pt-alice")
+
+	var first: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	var second: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	var first_id := str(first.data.get("table_id", ""))
+	var second_id := str(second.data.get("table_id", ""))
+	await app.navigate_home()
+	assert_eq(app.my_tables.size(), 2)
+	assert_eq(app.my_tables[0].get("table_id"), first_id)
+	assert_eq(app.my_tables[0].get("name"), "Table")
+	assert_eq(app.my_tables[0].get("public_id"), "A7F2")
+	assert_eq(app.my_tables[0].get("status"), "open")
+	assert_eq(app.my_tables[1].get("table_id"), second_id)
+
+	var accepts_before := _accept_request_count(fake)
+	await app.open_table(second_id)
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("table_id"), second_id)
+	assert_eq(bridge.path, "/tables/%s" % second_id)
+	assert_eq(_accept_request_count(fake), accepts_before)
+
+	assert_true(fake.api("POST", "/v1/tables/%s/close" % first_id, fake.token_for("pt-alice")).ok)
+	await app.navigate_home()
+	assert_eq(app.my_tables.size(), 1)
+	assert_eq(app.my_tables[0].get("table_id"), second_id)
+
+
+func test_home_table_list_loading_empty_error_retry_and_auth_states() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	await app.start()
+	assert_eq(app.screen_kind, "home")
+	assert_false(app.my_tables_loading)
+	assert_eq(app.my_tables_error, "")
+	assert_true(app.my_tables.is_empty())
+
+	var observed: Array = []
+	fake.before_response = func(method: String, url: String) -> void:
+		if method == "GET" and url.ends_with("/v1/tables"):
+			observed.append({"loading": app.my_tables_loading, "error": app.my_tables_error})
+	await app.refresh_my_tables()
+	assert_eq(observed.size(), 1)
+	assert_eq(observed[0].get("loading"), true)
+	assert_eq(observed[0].get("error"), "")
+	fake.before_response = Callable()
+
+	fake.forced_failure_suffix = "/v1/tables"
+	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
+	await app.refresh_my_tables()
+	assert_false(app.my_tables_loading)
+	assert_eq(app.my_tables_error, "temporarily down")
+	assert_true(app.my_tables.is_empty())
+	assert_eq(app.screen_kind, "home")
+
+	fake.forced_failure = null
+	fake.forced_failure_suffix = ""
+	assert_true(fake.api("POST", "/v1/tables", fake.token_for("pt-alice")).ok)
+	await app.refresh_my_tables()
+	assert_false(app.my_tables_loading)
+	assert_eq(app.my_tables_error, "")
+	assert_eq(app.my_tables.size(), 1)
+
+	var auth_env := _make_app()
+	var auth_app: SymposionApp = auth_env.app
+	var auth_fake = auth_env.fake
+	await auth_app.start()
+	auth_fake.forced_failure_suffix = "/v1/tables"
+	auth_fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
+	await auth_app.refresh_my_tables()
+	assert_eq(auth_app.screen_kind, "auth")
+	assert_true(auth_app.session.is_empty())
+	assert_true(auth_app.my_tables.is_empty())
+	assert_false(auth_app.my_tables_loading)
+	assert_eq(auth_app.my_tables_error, "")
+
+
+func test_home_list_refreshes_after_leave_and_close() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+
+	var bob_env := _bob_app(fake, "/")
+	var bob_app: SymposionApp = bob_env.app
+	await bob_app.start()
+	assert_eq(bob_app.my_tables.size(), 1)
+	assert_eq(bob_app.my_tables[0].get("table_id"), "tbl-1")
+	await bob_app.open_table("tbl-1")
+	assert_eq(bob_app.screen_kind, "table")
+	var requests_before_leave: int = fake.requests.size()
+	await bob_app.leave_table()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_true(bob_app.my_tables.is_empty())
+	assert_eq(fake.requests[requests_before_leave].method, "DELETE")
+	assert_eq(fake.requests[-1].method, "GET")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables")
+	assert_eq(fake.requests[-1].token, "token-pt-bob")
+
+	var organizer_env := _make_app()
+	var organizer_app: SymposionApp = organizer_env.app
+	var organizer_fake = organizer_env.fake
+	await organizer_app.start()
+	await organizer_app.create_table()
+	await organizer_app.navigate_home()
+	assert_eq(organizer_app.my_tables.size(), 1)
+	await organizer_app.open_table("tbl-1")
+	assert_eq(organizer_app.screen_kind, "table")
+	var close_request_index: int = organizer_fake.requests.size()
+	await organizer_app.close_table()
+	assert_eq(organizer_app.screen_kind, "table")
+	assert_eq(organizer_app.table.get("status"), "closed")
+	assert_true(organizer_app.my_tables.is_empty())
+	var saw_close := false
+	var saw_refresh_after_close := false
+	for index: int in range(close_request_index, organizer_fake.requests.size()):
+		var request: Dictionary = organizer_fake.requests[index]
+		var url := str(request.get("url", ""))
+		if url.ends_with("/v1/tables/tbl-1/close"):
+			saw_close = true
+		elif saw_close and str(request.get("method", "")) == "GET" and url.ends_with("/v1/tables"):
+			saw_refresh_after_close = true
+	assert_true(saw_close)
+	assert_true(saw_refresh_after_close)
+	await organizer_app.navigate_home()
+	assert_eq(organizer_app.screen_kind, "home")
+	assert_true(organizer_app.my_tables.is_empty())
 
 
 func _shared_storage_bridge(path: String = "/") -> BrowserBridge:

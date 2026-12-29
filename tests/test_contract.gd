@@ -801,6 +801,110 @@ func test_client_encodes_member_removal_path_and_delete_method() -> void:
 	assert_null(transport.requests[0].body)
 
 
+func test_client_lists_my_open_tables_in_creation_order() -> void:
+	var fake = FakeContract.new()
+	var organizer := _client(fake, "pt-alice")
+	var bob := _client(fake, "pt-bob")
+	var dave := _client(fake, "pt-dave")
+
+	var empty_result: ContractResult = await organizer.list_tables()
+	assert_true(empty_result.ok)
+	assert_eq(empty_result.data.get("tables"), [])
+	assert_eq(fake.requests[-1].method, "GET")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables")
+	assert_eq(fake.requests[-1].token, "token-pt-alice")
+	assert_null(fake.requests[-1].body)
+
+	var first: ContractResult = await organizer.create_table()
+	var second: ContractResult = await organizer.create_table()
+	var first_id := str(first.data.get("table_id", ""))
+	var second_id := str(second.data.get("table_id", ""))
+	var first_invite: ContractResult = await organizer.create_invitation(first_id)
+	assert_true((await bob.accept_invitation(str(first_invite.data.token))).ok)
+
+	var organizer_list: ContractResult = await organizer.list_tables()
+	assert_true(organizer_list.ok)
+	assert_eq(organizer_list.data.tables.size(), 2)
+	assert_eq(organizer_list.data.tables[0].get("table_id"), first_id)
+	assert_eq(organizer_list.data.tables[0].get("name"), "Table")
+	assert_eq(organizer_list.data.tables[0].get("public_id"), "A7F2")
+	assert_eq(organizer_list.data.tables[0].get("status"), "open")
+	assert_eq(organizer_list.data.tables[1].get("table_id"), second_id)
+	assert_eq(organizer_list.data.tables[1].get("public_id"), "B8C3")
+
+	var bob_list: ContractResult = await bob.list_tables()
+	assert_true(bob_list.ok)
+	assert_eq(bob_list.data.tables.size(), 1)
+	assert_eq(bob_list.data.tables[0].get("table_id"), first_id)
+	assert_eq(bob_list.data.tables[0].get("members").size(), 2)
+	assert_eq((await dave.list_tables()).data.get("tables"), [])
+
+	var anonymous := ContractClient.new(fake, "https://server.test")
+	var unauthorized: ContractResult = await anonymous.list_tables()
+	assert_false(unauthorized.ok)
+	assert_eq(unauthorized.status, 401)
+	assert_eq(unauthorized.code, "unauthenticated")
+
+	var closed: ContractResult = await organizer.close_table(first_id)
+	assert_true(closed.ok)
+	var after_close: ContractResult = await organizer.list_tables()
+	assert_eq(after_close.data.tables.size(), 1)
+	assert_eq(after_close.data.tables[0].get("table_id"), second_id)
+	assert_eq((await bob.list_tables()).data.get("tables"), [])
+
+	var second_invite: ContractResult = await organizer.create_invitation(second_id)
+	assert_true((await bob.accept_invitation(str(second_invite.data.token))).ok)
+	assert_eq((await bob.list_tables()).data.tables.size(), 1)
+	assert_true((await bob.remove_member(second_id, "pt-bob")).ok)
+	assert_eq((await bob.list_tables()).data.get("tables"), [])
+
+
+func test_table_list_validation_and_malformed_responses() -> void:
+	var table := {
+		"table_id": "tbl-1",
+		"name": "Friday Games",
+		"public_id": "A7F2",
+		"status": "open",
+		"organizer_id": "pt-alice",
+		"members": [{"participant_id": "pt-alice", "role": "organizer"}],
+		"current_game_id": null,
+		"future_field": true,
+	}
+	var validated := ContractValidate.expect_table_list({"tables": [table], "future": true})
+	assert_true(validated.ok)
+	assert_eq(validated.value.tables.size(), 1)
+	assert_eq(validated.value.tables[0].get("name"), "Friday Games")
+	assert_false(validated.value.tables[0].has("future_field"))
+	assert_eq(ContractValidate.expect_table_list({"tables": []}).value.tables, [])
+	assert_false(ContractValidate.expect_table_list({}).ok)
+	assert_false(ContractValidate.expect_table_list({"tables": "bad"}).ok)
+	assert_false(ContractValidate.expect_table_list([]).ok)
+	assert_false(ContractValidate.expect_table_list({"tables": [{"table_id": "tbl-1"}]}).ok)
+
+	var transport = ScriptedTransport.new()
+	transport.handler = func(
+		_method: String, _url: String, _body: Variant, _token: String
+	) -> ContractResult:
+		return ContractResult.success(200, {"tables": [table]})
+	var client := ContractClient.new(transport, "https://server.test")
+	client.set_token("token-1")
+	var listed: ContractResult = await client.list_tables()
+	assert_true(listed.ok)
+	assert_eq(listed.data.tables.size(), 1)
+	assert_eq(transport.requests[0].method, "GET")
+	assert_eq(transport.requests[0].url, "https://server.test/v1/tables")
+	assert_eq(transport.requests[0].token, "token-1")
+	assert_null(transport.requests[0].body)
+
+	transport.handler = func(
+		_method: String, _url: String, _body: Variant, _token: String
+	) -> ContractResult:
+		return ContractResult.success(200, {"tables": [{"table_id": "tbl-1"}]})
+	var malformed: ContractResult = await client.list_tables()
+	assert_false(malformed.ok)
+	assert_eq(malformed.code, "invalid_response")
+
+
 func test_http_transport_supports_delete_and_no_content() -> void:
 	assert_eq(HttpRequestTransport._method_code("DELETE"), HTTPClient.METHOD_DELETE)
 	assert_eq(HttpRequestTransport._method_code("POST"), HTTPClient.METHOD_POST)

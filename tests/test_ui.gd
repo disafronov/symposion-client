@@ -533,6 +533,102 @@ func test_organizer_observer_ui_can_reveal_but_not_choose() -> void:
 				fake.token_for(user_id),
 			)
 		)
+
+
+func test_home_ui_renders_my_tables_states_roles_and_direct_navigation() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var bridge: BrowserBridge = env.bridge
+	var fake = env.fake
+	await app.start()
+	assert_contains(_text(ui), "My tables")
+	assert_not_null(ui.find_child("MyTablesEmpty", true, false))
+	assert_contains(_text(ui), "You have no open tables yet.")
+	assert_null(ui.find_child("RetryMyTablesButton", true, false))
+
+	var loading_texts: Array = []
+	fake.before_response = func(method: String, url: String) -> void:
+		if method == "GET" and url.ends_with("/v1/tables"):
+			loading_texts.append(_text(ui))
+			loading_texts.append(ui.find_child("MyTablesLoading", true, false) != null)
+	await app.refresh_my_tables()
+	assert_eq(loading_texts.size(), 2)
+	assert_contains(str(loading_texts[0]), "Loading your tables...")
+	assert_eq(loading_texts[1], true)
+	fake.before_response = Callable()
+
+	var first: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	var second: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	assert_true(first.ok)
+	assert_true(second.ok)
+	var invite: ContractResult = fake.api(
+		"POST", "/v1/tables/tbl-1/invitations", fake.token_for("pt-alice")
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": str(invite.data.token)},
+		)
+	)
+	await app.refresh_my_tables()
+	assert_null(ui.find_child("MyTablesEmpty", true, false))
+	var first_button := _button(ui, "MyTable_tbl-1")
+	var second_button := _button(ui, "MyTable_tbl-2")
+	assert_not_null(first_button)
+	assert_not_null(second_button)
+	assert_eq(first_button.text, "Table (A7F2)")
+	assert_eq(second_button.text, "Table (B8C3)")
+	assert_true(first_button.custom_minimum_size.y >= 48.0)
+	assert_eq((ui.find_child("MyTableMeta_tbl-1", true, false) as Label).text, "Organizer - Open")
+	assert_eq((ui.find_child("MyTableMeta_tbl-2", true, false) as Label).text, "Organizer - Open")
+
+	var accepts_before := 0
+	for request: Dictionary in fake.requests:
+		if str(request.get("url", "")).ends_with("/v1/invitations/accept"):
+			accepts_before += 1
+	second_button.pressed.emit()
+	await wait_for(func() -> bool: return app.screen_kind == "table", "direct table navigation")
+	assert_eq(app.table.get("table_id"), "tbl-2")
+	assert_eq(bridge.path, "/tables/tbl-2")
+	var accepts_after := 0
+	for request: Dictionary in fake.requests:
+		if str(request.get("url", "")).ends_with("/v1/invitations/accept"):
+			accepts_after += 1
+	assert_eq(accepts_after, accepts_before)
+
+	fake.forced_failure_suffix = "/v1/tables"
+	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
+	await app.navigate_home()
+	assert_eq(app.screen_kind, "home")
+	assert_not_null(ui.find_child("MyTablesError", true, false))
+	assert_contains(_text(ui), "temporarily down")
+	var retry := _button(ui, "RetryMyTablesButton")
+	assert_not_null(retry)
+	fake.forced_failure = null
+	fake.forced_failure_suffix = ""
+	retry.pressed.emit()
+	await wait_for(
+		func() -> bool: return _button(ui, "MyTable_tbl-1") != null, "tables after retry"
+	)
+	assert_null(ui.find_child("MyTablesError", true, false))
+	assert_not_null(_button(ui, "MyTable_tbl-2"))
+
+	var bob_env := _ui_env("/", "init-bob", "pt-bob", "Bob", {}, fake)
+	var bob_app: SymposionApp = bob_env.app
+	var bob_ui: ClientUI = bob_env.ui
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_app.my_tables.size(), 1)
+	assert_eq(bob_app.my_tables[0].get("table_id"), "tbl-1")
+	var bob_entry := _button(bob_ui, "MyTable_tbl-1")
+	assert_not_null(bob_entry)
+	assert_eq(bob_entry.text, "Table (A7F2)")
+	assert_eq((bob_ui.find_child("MyTableMeta_tbl-1", true, false) as Label).text, "Member - Open")
+	assert_null(_button(bob_ui, "MyTable_tbl-2"))
 	await app.poll()
 	await app.start_game()
 	assert_eq(app.game.get("status"), "active")
@@ -703,6 +799,8 @@ func test_non_organizer_ui_leave_table_action() -> void:
 	assert_true(bob_app.table.is_empty())
 	assert_true(bob_app.game.is_empty())
 	assert_not_null(_button(bob_ui, "CreateTableButton"))
+	assert_not_null(bob_ui.find_child("MyTablesEmpty", true, false))
+	assert_null(_button(bob_ui, "MyTable_tbl-1"))
 	assert_null(_button(bob_ui, "LeaveTableButton"))
 
 
@@ -772,6 +870,9 @@ func test_organizer_ui_close_table_requires_confirmation() -> void:
 	var text := _text(ui)
 	assert_contains(text, "Closed")
 	assert_contains(text, "This table is closed.")
+	await app.navigate_home()
+	assert_not_null(ui.find_child("MyTablesEmpty", true, false))
+	assert_null(_button(ui, "MyTable_tbl-1"))
 
 
 func test_organizer_ui_close_failure_keeps_table_open_and_shows_notice() -> void:

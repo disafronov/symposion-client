@@ -32,6 +32,14 @@ func create_table() -> ContractResult:
 	return _validated(raw, ContractValidate.expect_table_view(raw.data))
 
 
+## Lists the authenticated user's open tables ordered by creation, oldest first.
+func list_tables() -> ContractResult:
+	var raw: ContractResult = await _request_authed("GET", "/tables")
+	if not raw.ok:
+		return raw
+	return _validated(raw, ContractValidate.expect_table_list(raw.data))
+
+
 func get_table(table_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed("GET", "/tables/%s" % table_id.uri_encode())
 	if not raw.ok:
