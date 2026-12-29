@@ -198,6 +198,22 @@ static func expect_table_view(value: Variant) -> Dictionary:
 	)
 
 
+static func expect_table_list(value: Variant) -> Dictionary:
+	if not _is_record(value):
+		return _invalid("table list")
+	var record: Dictionary = value
+	var tables_value: Variant = record.get("tables")
+	if typeof(tables_value) != TYPE_ARRAY:
+		return _invalid("table list")
+	var tables: Array = []
+	for item: Variant in tables_value:
+		var checked := expect_table_view(item)
+		if not checked.ok:
+			return _invalid("table list")
+		tables.append(checked.value)
+	return _ok({"tables": tables})
+
+
 static func expect_invitation(value: Variant) -> Dictionary:
 	if not _is_record(value):
 		return _invalid("invitation")

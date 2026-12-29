@@ -79,6 +79,15 @@ members, invitation/QR and game state).
     characters, `400 invalid_request` reports invalid names,
     `403 not_organizer` rejects other members and `409 table_closed` rejects
     closed tables. Other members see the new name on refresh;
+  - Home lists the authenticated user's open tables from `GET /v1/tables`
+    (`TableList` ordered oldest first). The list is refreshed on every Home
+    entry and after leaving or closing a table; it shows loading, empty and
+    error states (with retry), renders each entry as `{name} ({public_id})`
+    with the caller's table role (`Organizer` or `Member`) and table status
+    (`Open`), and selects directly into `/tables/{table_id}` without an
+    invitation. Membership is never taken from browser-local storage: closed
+    tables, departed memberships and other users' tables appear only as
+    excluded by the authoritative server response;
   - invitation links include the non-secret `public_id` so a link can be
     correlated with its table (`/join/<public_id>/<token>` and a versioned
     `join2_` Telegram `startapp` payload); invitation authorization still uses

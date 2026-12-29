@@ -203,6 +203,8 @@ func _render_home() -> void:
 	var create_text := "Creating..." if app.busy else "Create a table"
 	_add_button(card, create_text, _on_create_table_pressed, true, app.busy, "CreateTableButton")
 
+	_render_my_tables()
+
 	var join_card := _add_card()
 	_add_heading(join_card, "Join a table")
 	_add_label(join_card, "Invite link or code", COLOR_MUTED, 13)
@@ -215,6 +217,55 @@ func _render_home() -> void:
 	invite_input.text_submitted.connect(_on_invite_submitted)
 	join_card.add_child(invite_input)
 	_add_button(join_card, "Join", _on_join_pressed, false, false, "JoinButton")
+
+
+## Renders the server-authoritative list of the user's open tables on Home.
+func _render_my_tables() -> void:
+	var card := _add_card()
+	card.name = "MyTablesCard"
+	_add_heading(card, "My tables")
+	if app.my_tables_loading:
+		var loading := _add_label(card, "Loading your tables...", COLOR_MUTED)
+		loading.name = "MyTablesLoading"
+		return
+	if app.my_tables_error != "":
+		_add_notice(card, app.my_tables_error, true, false, "MyTablesError")
+		_add_button(
+			card, "Retry", _on_refresh_my_tables_pressed, false, false, "RetryMyTablesButton"
+		)
+		return
+	if app.my_tables.is_empty():
+		var empty := _add_label(card, "You have no open tables yet.", COLOR_MUTED)
+		empty.name = "MyTablesEmpty"
+		return
+	var me := app.self_participant_id()
+	for table_value: Variant in app.my_tables:
+		if typeof(table_value) != TYPE_DICTIONARY:
+			continue
+		var table: Dictionary = table_value
+		var table_id := str(table.get("table_id", ""))
+		var table_text := ContractProtocol.table_label(
+			str(table.get("name", "")), str(table.get("public_id", ""))
+		)
+		var button := _add_button(
+			card,
+			table_text,
+			_on_open_table_pressed.bind(table_id),
+			false,
+			app.busy,
+			"MyTable_%s" % table_id
+		)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var role := "organizer" if str(table.get("organizer_id", "")) == me else "member"
+		var meta_text := (
+			"%s - %s"
+			% [
+				ContractProtocol.table_role_label(role),
+				ContractProtocol.table_status_label(str(table.get("status", ""))),
+			]
+		)
+		var meta := _add_label(card, meta_text, COLOR_MUTED, 13)
+		meta.name = "MyTableMeta_%s" % table_id
 
 
 func _render_joining() -> void:
@@ -782,6 +833,14 @@ func _on_reset_session_pressed() -> void:
 
 func _on_create_table_pressed() -> void:
 	await app.create_table()
+
+
+func _on_refresh_my_tables_pressed() -> void:
+	await app.refresh_my_tables()
+
+
+func _on_open_table_pressed(table_id: String) -> void:
+	await app.open_table(table_id)
 
 
 func _on_join_pressed() -> void:

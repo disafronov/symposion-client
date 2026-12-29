@@ -23,6 +23,7 @@ var tables: Dictionary = {}
 var tokens: Dictionary = {}
 var forced_failure: ContractResult = null
 var forced_failure_suffix := ""
+var before_response: Callable
 var _table_counter := 0
 var _game_counter := 0
 var _invitation_counter := 0
@@ -43,6 +44,8 @@ func request_json(
 			}
 		)
 	)
+	if before_response.is_valid():
+		before_response.call(method, url)
 	if (
 		forced_failure != null
 		and (forced_failure_suffix == "" or url.ends_with(forced_failure_suffix))
@@ -76,6 +79,8 @@ func request_json(
 		return _failure(404, "not_found", "No matching resource was found.")
 	if method == "POST" and route == ["tables"]:
 		return _create_table(user_id)
+	if method == "GET" and route == ["tables"]:
+		return _list_tables(user_id)
 	if route.size() < 2:
 		return _failure(404, "not_found", "No matching resource was found.")
 	var table_id := str(route[1])
@@ -315,6 +320,14 @@ func _create_table(user_id: String) -> ContractResult:
 	}
 	tables[table.table_id] = table
 	return ContractResult.success(201, _table_view(table))
+
+
+func _list_tables(user_id: String) -> ContractResult:
+	var listed: Array = []
+	for table: Dictionary in tables.values():
+		if table.status == "open" and _is_member(table, user_id):
+			listed.append(_table_view(table))
+	return ContractResult.success(200, {"tables": listed})
 
 
 func _close_table(table: Dictionary) -> void:
