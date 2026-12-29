@@ -26,9 +26,10 @@ submitted choices and has no winner/outcome calculation.
   and QR rendering. `web/symposion.js` is browser plumbing, not an application
   runtime; `web/vendor/qrcode.js` is a bundled MIT QR encoder.
 - **Domain adapter** (`src/contract/`): consumes the published Symposion `/v1`
-  wire protocol (wire version 1, pinned contract release `1.0.0`). It validates
-  `GET /v1/protocol`, validates recipient replies, ignores unknown fields, and
-  maps error codes and conflict reasons. It never sees Telegram data.
+  wire protocol (wire version 1, pinned published contract release `v1.0.0`,
+  contract version `1.0.0`). It validates `GET /v1/protocol`, validates
+  recipient replies, ignores unknown fields, and maps error codes and conflict
+  reasons. It never sees Telegram data.
 - **Identity integration channel** (`src/integrations/auth_channel.gd`,
   `src/integrations/telegram.gd`): `AuthChannel` is the boundary; Telegram is
   one implementation channel that reads `initData` and exchanges it at the
@@ -51,22 +52,35 @@ Routes: `/` (create or join), `/join/<token>` (accept invitation),
 
 ## Protocol behavior
 
-- The client implements wire protocol **version 1** (`/v1`) against contract
-  release **1.0.0**, including the revised rock-paper-scissors scenario:
+- The client implements wire protocol **version 1** (`/v1`) against published
+  contract release **`v1.0.0`** (contract version `1.0.0`), including the
+  separated table, generic game-session and rock-paper-scissors game-type
+  layers:
+  - `game_type` is an explicit discriminator; generic game status values are
+    `open`, `active`, `completed` and `cancelled`. Game-type action requests
+    include `game_type: "rock_paper_scissors"` together with `action` and
+    `choice`;
   - two or more players with no fixed maximum; the organizer may play on equal
-    terms;
+    terms or remain an observer;
+  - organizer table authority is independent of game role: an observing
+    organizer can reveal but cannot submit a player action (`403 not_a_player`);
+    a non-organizer player or observer cannot reveal (`403 not_organizer`);
   - three choice controls: Rock, Paper and Scissors;
   - submitted choices remain private until explicit organizer reveal, even when
     every player has already submitted; the game stays `active`;
   - `POST /v1/tables/{table_id}/games/{game_id}/reveal` is organizer-only and
-    moves the game atomically to `revealed`; every authorized table member sees
-    every submitted choice; the client shows no winner or outcome;
+    moves the game atomically to generic terminal status `completed`, the
+    revealed state for RPS; every authorized table member sees every submitted
+    choice; the client shows no winner or outcome;
   - repeat play creates a new game at the same table.
 - At startup the client calls public `GET /v1/protocol` and verifies
   `wire_version` matches `SYMPOSION_WIRE_VERSION` (default `1`) and
   `rock_paper_scissors` is advertised. A mismatch fails closed.
-- Unknown JSON fields, future game types and unknown error codes are handled
-  safely; only `rock_paper_scissors` is offered in the UI.
+- Unknown JSON fields, unknown future game types (generic fallback view with
+  only generic fields), unknown error codes and unknown conflict reasons are
+  handled safely without misinterpreting them; only `rock_paper_scissors` is
+  offered in the UI. Conflict responses require a reason, and unknown reasons
+  fall back to the server diagnostic message.
 
 ## Configuration
 
@@ -161,18 +175,22 @@ eval path), cache-revalidation headers and no-store runtime configuration.
 
 - configuration validation, protocol versions and route/invite parsing;
 - session persistence, expiry and corrupt storage handling;
-- the `/v1` contract adapter: paths, bodies, bearer separation, error envelope
-  and conflict reasons, malformed responses, unknown fields and URL encoding;
+- the `/v1` contract adapter: paths, bodies including the `game_type` action
+  discriminator, bearer separation, error envelope and conflict reasons,
+  malformed responses, unknown fields, generic future game views, unknown error
+  codes/reasons and URL encoding;
 - Telegram as an isolated identity channel and QR rendering;
 - app state flows: Telegram channel auth, table creation, invitation/QR, join
   by link and pasted link, three-player RPS, private choices before reveal,
-  explicit organizer reveal, reveal rejection before all submissions, no
-  winner/outcome fields, repeat play, reconnect from revealed history, closed
-  table guards, session expiry and polling recovery;
+  explicit organizer reveal, reveal rejection before all submissions, organizer
+  table authority independent of game role, no winner/outcome fields, repeat
+  play, reconnect from completed history, closed table guards, session expiry
+  and polling recovery;
 - UI screens: three Rock/Paper/Scissors controls, organizer-only reveal and
-  start controls, non-organizer hiding of organizer controls, revealed choice
-  visualization without outcome calculation, invite link/QR, closed table and
-  auth/fatal/join-error screens.
+  start controls (including an observing organizer), non-organizer hiding of
+  organizer controls, completed choice visualization without outcome
+  calculation, safe unknown game-type rendering, invite link/QR, closed table
+  and auth/fatal/join-error screens.
 
 Docker Engine is not required for `make test`; the export can be checked
 locally with `make build check-export`, while image publication is left to the
