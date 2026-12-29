@@ -503,3 +503,141 @@ func test_organizer_table_authority_is_independent_of_game_role() -> void:
 	assert_eq(revealed.data.status, "completed")
 	assert_eq(revealed.data.players[0].choice, "paper")
 	assert_eq(revealed.data.players[1].choice, "scissors")
+
+
+func test_client_leave_and_close_table_flow() -> void:
+	var fake = FakeContract.new()
+	var organizer := _client(fake, "pt-alice")
+	var bob := _client(fake, "pt-bob")
+	var carol := _client(fake, "pt-carol")
+	await organizer.create_table()
+	await organizer.create_invitation("tbl-1")
+	await bob.accept_invitation("invite-token-1")
+	await carol.accept_invitation("invite-token-1")
+
+	var removed: ContractResult = await bob.remove_member("tbl-1", "pt-bob")
+	assert_true(removed.ok)
+	assert_eq(removed.status, 204)
+	assert_eq(fake.requests[-1].method, "DELETE")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/members/pt-bob")
+	assert_eq(fake.requests[-1].token, "token-pt-bob")
+	assert_null(fake.requests[-1].body)
+	var former_member: ContractResult = await bob.get_table("tbl-1")
+	assert_false(former_member.ok)
+	assert_eq(former_member.status, 403)
+	assert_eq(former_member.code, "not_a_member")
+
+	var organizer_leave: ContractResult = await organizer.remove_member("tbl-1", "pt-alice")
+	assert_false(organizer_leave.ok)
+	assert_eq(organizer_leave.status, 409)
+	assert_eq(organizer_leave.reason, "organizer_must_close")
+	assert_eq(
+		ContractProtocol.conflict_message(organizer_leave.reason, organizer_leave.message),
+		"The organiser must close the table instead of leaving.",
+	)
+
+	var remove_other: ContractResult = await carol.remove_member("tbl-1", "pt-alice")
+	assert_false(remove_other.ok)
+	assert_eq(remove_other.status, 403)
+	assert_eq(remove_other.code, "not_organizer")
+
+	var non_organizer_close: ContractResult = await carol.close_table("tbl-1")
+	assert_false(non_organizer_close.ok)
+	assert_eq(non_organizer_close.status, 403)
+	assert_eq(non_organizer_close.code, "not_organizer")
+
+	var closed: ContractResult = await organizer.close_table("tbl-1")
+	assert_true(closed.ok)
+	assert_eq(closed.data.get("status"), "closed")
+	assert_eq(closed.data.get("organizer_id"), "pt-alice")
+	assert_eq(closed.data.get("members").size(), 2)
+	assert_eq(fake.requests[-1].method, "POST")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/close")
+	assert_eq(fake.requests[-1].token, "token-pt-alice")
+	assert_null(fake.requests[-1].body)
+
+	var repeated_close: ContractResult = await organizer.close_table("tbl-1")
+	assert_true(repeated_close.ok)
+	assert_eq(repeated_close.data.get("status"), "closed")
+
+	var closed_leave: ContractResult = await carol.remove_member("tbl-1", "pt-carol")
+	assert_false(closed_leave.ok)
+	assert_eq(closed_leave.status, 409)
+	assert_eq(closed_leave.reason, "table_closed")
+	var closed_invite: ContractResult = await bob.accept_invitation("invite-token-1")
+	assert_false(closed_invite.ok)
+	assert_eq(closed_invite.status, 409)
+	assert_eq(closed_invite.reason, "table_closed")
+
+
+func test_client_leave_rejected_for_active_game_member() -> void:
+	var fake = FakeContract.new()
+	var organizer := _client(fake, "pt-alice")
+	var bob := _client(fake, "pt-bob")
+	await organizer.create_table()
+	await organizer.create_invitation("tbl-1")
+	await bob.accept_invitation("invite-token-1")
+	await organizer.create_game("tbl-1", "rock_paper_scissors")
+	await bob.join_game("tbl-1", "game-1")
+	await organizer.join_game("tbl-1", "game-1")
+	await organizer.start_game("tbl-1", "game-1")
+
+	var leave: ContractResult = await bob.remove_member("tbl-1", "pt-bob")
+	assert_false(leave.ok)
+	assert_eq(leave.status, 409)
+	assert_eq(leave.reason, "active_game_member")
+	assert_eq(
+		ContractProtocol.conflict_message(leave.reason, leave.message),
+		"A player in an active game cannot leave the table.",
+	)
+
+	var closed: ContractResult = await organizer.close_table("tbl-1")
+	assert_true(closed.ok)
+	var games: ContractResult = await organizer.list_games("tbl-1")
+	assert_eq(games.data.games[0].status, "cancelled")
+
+
+func test_client_encodes_member_removal_path_and_delete_method() -> void:
+	var transport = ScriptedTransport.new()
+	transport.handler = func(
+		_method: String, _url: String, _body: Variant, _token: String
+	) -> ContractResult:
+		return ContractResult.success(204, {})
+	var client := ContractClient.new(transport, "https://server.test")
+	client.set_token("token-1")
+	var result: ContractResult = await client.remove_member("a/b", "p/t")
+	assert_true(result.ok)
+	assert_eq(result.status, 204)
+	assert_eq(transport.requests[0].method, "DELETE")
+	assert_eq(transport.requests[0].url, "https://server.test/v1/tables/a%2Fb/members/p%2Ft")
+	assert_eq(transport.requests[0].token, "token-1")
+	assert_null(transport.requests[0].body)
+
+
+func test_http_transport_supports_delete_and_no_content() -> void:
+	assert_eq(HttpRequestTransport._method_code("DELETE"), HTTPClient.METHOD_DELETE)
+	assert_eq(HttpRequestTransport._method_code("POST"), HTTPClient.METHOD_POST)
+	assert_eq(HttpRequestTransport._method_code("GET"), HTTPClient.METHOD_GET)
+	var no_content := HttpRequestTransport._result_from_response(204, "")
+	assert_true(no_content.ok)
+	assert_eq(no_content.status, 204)
+	assert_eq(no_content.data, {})
+	var ok_json := HttpRequestTransport._result_from_response(200, '{"status":"closed"}')
+	assert_true(ok_json.ok)
+	assert_eq(ok_json.data.get("status"), "closed")
+	var empty_ok := HttpRequestTransport._result_from_response(200, "")
+	assert_false(empty_ok.ok)
+	assert_eq(empty_ok.code, "invalid_response")
+	var conflict := (
+		HttpRequestTransport
+		. _result_from_response(
+			409,
+			(
+				'{"error":{"code":"conflict","message":"closed",'
+				+ '"details":{"reason":"table_closed"}}}'
+			),
+		)
+	)
+	assert_false(conflict.ok)
+	assert_eq(conflict.status, 409)
+	assert_eq(conflict.reason, "table_closed")

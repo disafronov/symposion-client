@@ -39,6 +39,24 @@ func get_table(table_id: String) -> ContractResult:
 	return _validated(raw, ContractValidate.expect_table_view(raw.data))
 
 
+## Removes a table member; a non-organizer removes only itself to leave.
+func remove_member(table_id: String, participant_id: String) -> ContractResult:
+	return await _request_authed(
+		"DELETE",
+		"/tables/%s/members/%s" % [table_id.uri_encode(), participant_id.uri_encode()],
+	)
+
+
+## Closes a table as the organizer and returns the closed table view.
+func close_table(table_id: String) -> ContractResult:
+	var raw: ContractResult = await _request_authed(
+		"POST", "/tables/%s/close" % table_id.uri_encode()
+	)
+	if not raw.ok:
+		return raw
+	return _validated(raw, ContractValidate.expect_table_view(raw.data))
+
+
 func list_invitations(table_id: String) -> ContractResult:
 	var raw: ContractResult = await _request_authed(
 		"GET", "/tables/%s/invitations" % table_id.uri_encode()

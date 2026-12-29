@@ -390,6 +390,8 @@ func test_closed_table_ui_hides_mutation_controls() -> void:
 	assert_null(_button(ui, "JoinGameButton"))
 	assert_null(_button(ui, "StartGameButton"))
 	assert_null(_button(ui, "RevealGameButton"))
+	assert_null(_button(ui, "LeaveTableButton"))
+	assert_null(_button(ui, "CloseTableButton"))
 	var text := _text(ui)
 	assert_contains(text, "Closed")
 	assert_contains(text, "This table is closed.")
@@ -536,3 +538,167 @@ func test_unknown_game_type_ui_is_safe() -> void:
 	await app.choose("rock")
 	await app.reveal_game()
 	assert_eq(fake.requests.size(), request_count)
+
+
+func test_non_organizer_ui_leave_table_action() -> void:
+	var setup_env := _ui_env()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+
+	var bob_env := _ui_env("/tables/tbl-1", "init-bob", "pt-bob", "Bob", {}, fake)
+	var bob_app: SymposionApp = bob_env.app
+	var bob_ui: ClientUI = bob_env.ui
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_null(_button(bob_ui, "CloseTableButton"))
+	var leave_button := _button(bob_ui, "LeaveTableButton")
+	assert_not_null(leave_button)
+	assert_true(leave_button.custom_minimum_size.y >= 48.0)
+	leave_button.pressed.emit()
+	await wait_for(func() -> bool: return bob_app.screen_kind == "home", "home after leave")
+	assert_eq(bob_bridge.path, "/")
+	assert_true(bob_app.table.is_empty())
+	assert_true(bob_app.game.is_empty())
+	assert_not_null(_button(bob_ui, "CreateTableButton"))
+	assert_null(_button(bob_ui, "LeaveTableButton"))
+
+
+func test_non_organizer_ui_leave_failure_shows_conflict_without_leaving() -> void:
+	var env := _ui_env()
+	var fake = env.fake
+	_setup_ui_game(fake)
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/start", fake.token_for("pt-alice"))
+
+	var bob_env := _ui_env("/tables/tbl-1", "init-bob", "pt-bob", "Bob", {}, fake)
+	var bob_app: SymposionApp = bob_env.app
+	var bob_ui: ClientUI = bob_env.ui
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_app.game.get("status"), "active")
+	_button(bob_ui, "LeaveTableButton").pressed.emit()
+	await wait_for(func() -> bool: return bob_app.notice != "", "leave conflict notice")
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_bridge.path, "/tables/tbl-1")
+	assert_eq(bob_app.table.get("members").size(), 2)
+	assert_contains(_text(bob_ui), "A player in an active game cannot leave the table.")
+	assert_not_null(_button(bob_ui, "LeaveTableButton"))
+
+
+func test_organizer_ui_close_table_requires_confirmation() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	await app.create_game("rock_paper_scissors")
+	assert_null(_button(ui, "LeaveTableButton"))
+	var close_button := _button(ui, "CloseTableButton")
+	assert_not_null(close_button)
+	assert_true(close_button.custom_minimum_size.y >= 48.0)
+	assert_null(_button(ui, "ConfirmCloseTableButton"))
+	var before: int = fake.requests.size()
+	close_button.pressed.emit()
+	await wait_for(
+		func() -> bool: return _button(ui, "ConfirmCloseTableButton") != null,
+		"close confirmation",
+	)
+	assert_eq(fake.requests.size(), before)
+	assert_eq(app.table.get("status"), "open")
+	assert_not_null(_button(ui, "CancelCloseTableButton"))
+	assert_contains(_text(ui), "cannot be undone")
+	_button(ui, "CancelCloseTableButton").pressed.emit()
+	assert_null(_button(ui, "ConfirmCloseTableButton"))
+	assert_not_null(_button(ui, "CloseTableButton"))
+	assert_eq(fake.requests.size(), before)
+
+	_button(ui, "CloseTableButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return _button(ui, "ConfirmCloseTableButton") != null,
+		"close confirmation again",
+	)
+	_button(ui, "ConfirmCloseTableButton").pressed.emit()
+	await wait_for(func() -> bool: return str(app.table.get("status", "")) == "closed", "closed")
+	assert_eq(app.game.get("status"), "cancelled")
+	assert_true(app.invitation_token.is_empty())
+	assert_null(_button(ui, "CloseTableButton"))
+	assert_null(_button(ui, "LeaveTableButton"))
+	assert_null(_button(ui, "ConfirmCloseTableButton"))
+	var text := _text(ui)
+	assert_contains(text, "Closed")
+	assert_contains(text, "This table is closed.")
+
+
+func test_organizer_ui_close_failure_keeps_table_open_and_shows_notice() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	fake.forced_failure_suffix = "/v1/tables/tbl-1/close"
+	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
+	_button(ui, "CloseTableButton").pressed.emit()
+	await wait_for(
+		func() -> bool: return _button(ui, "ConfirmCloseTableButton") != null,
+		"close confirmation",
+	)
+	_button(ui, "ConfirmCloseTableButton").pressed.emit()
+	await wait_for(func() -> bool: return app.notice != "", "close failure notice")
+	assert_eq(app.table.get("status"), "open")
+	assert_eq(app.screen_kind, "table")
+	assert_contains(_text(ui), "temporarily down")
+	assert_not_null(_button(ui, "CloseTableButton"))
+
+
+func _setup_ui_game(fake: Object) -> void:
+	var table_result: ContractResult = fake.api("POST", "/v1/tables", fake.token_for("pt-alice"))
+	var table_id := str(table_result.data.get("table_id", ""))
+	var invitation_result: ContractResult = fake.api(
+		"POST", "/v1/tables/%s/invitations" % table_id, fake.token_for("pt-alice")
+	)
+	var token := str(invitation_result.data.get("token", ""))
+	for user_id: String in ["pt-bob"]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/invitations/accept",
+				fake.token_for(user_id),
+				{"token": token},
+			)
+		)
+	var game_result: ContractResult = (
+		fake
+		. api(
+			"POST",
+			"/v1/tables/%s/games" % table_id,
+			fake.token_for("pt-alice"),
+			{"game_type": "rock_paper_scissors"},
+		)
+	)
+	var game_id := str(game_result.data.get("game_id", ""))
+	for user_id: String in ["pt-alice", "pt-bob"]:
+		(
+			fake
+			. api(
+				"POST",
+				"/v1/tables/%s/games/%s/players" % [table_id, game_id],
+				fake.token_for(user_id),
+			)
+		)

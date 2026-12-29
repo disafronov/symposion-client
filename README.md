@@ -74,6 +74,18 @@ Routes: `/` (create or join), `/join/<token>` (accept invitation),
     revealed state for RPS; every authorized table member sees every submitted
     choice; the client shows no winner or outcome;
   - repeat play creates a new game at the same table.
+- Table membership actions are explicit and distinct from Home navigation:
+  - a non-organizer member can leave with `DELETE
+    /v1/tables/{table_id}/members/{participant_id}` using their own participant
+    ID; the client navigates home and clears the table context only after the
+    server confirms, and contract conflicts such as `active_game_member` keep
+    the member on the table with a diagnostic notice;
+  - the organizer can close the table with `POST /v1/tables/{table_id}/close`
+    after an explicit confirmation; closing is terminal, revokes invitations and
+    cancels open or active games on the server, and the client refreshes the
+    resulting closed table and cancelled game state; the organizer cannot leave
+    and must close instead (there is no organizer transfer);
+  - the Home control only navigates and never leaves the table.
 - At startup the client calls public `GET /v1/protocol` and verifies
   `wire_version` matches the client protocol version (`1`) and
   `rock_paper_scissors` is advertised. A mismatch fails closed.
@@ -228,14 +240,16 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   three-player RPS, private choices before reveal, explicit organizer reveal,
   reveal rejection before all submissions, organizer table authority
   independent of game role, no winner/outcome fields, repeat play, reconnect
-  from completed history, closed table guards, session expiry and polling
-  recovery;
+  from completed history, member leave success/conflict, organizer leave guard
+  and close refresh, non-organizer close guard, closed table guards, session
+  expiry and polling recovery;
 - UI screens: three Rock/Paper/Scissors controls, organizer-only reveal and
   start controls (including an observing organizer), non-organizer hiding of
-  organizer controls, completed choice visualization without outcome
-  calculation, safe unknown game-type rendering, invite link/QR with web
-  fallback and Telegram deep-link targets, closed table and auth/fatal/join-error
-  screens.
+  organizer controls, member leave action and conflict notice, organizer close
+  confirmation/cancel/failure flow, completed choice visualization without
+  outcome calculation, safe unknown game-type rendering, invite link/QR with
+  web fallback and Telegram deep-link targets, closed table and
+  auth/fatal/join-error screens.
 
 Docker Engine is not required for `make test`; the export can be checked
 locally with `make build check-export`, while image publication is left to the

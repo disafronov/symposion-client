@@ -582,3 +582,186 @@ func test_start_and_repeat_guards_and_supported_games() -> void:
 	await app.create_game("rock_paper_scissors")
 	assert_eq(app.notice, "A game is already in progress at this table.")
 	assert_eq(fake.game_count(), 1)
+
+
+func test_member_leave_clears_context_only_after_success() -> void:
+	var setup_env := _make_app()
+	var setup_app: SymposionApp = setup_env.app
+	var fake = setup_env.fake
+	await setup_app.start()
+	await setup_app.create_table()
+	await setup_app.create_invitation()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_app.table.get("table_id"), "tbl-1")
+
+	await bob_app.navigate_home()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_bridge.path, "/")
+	for request: Dictionary in fake.requests:
+		assert_ne(str(request.get("method", "")), "DELETE")
+	assert_eq(fake.api("GET", "/v1/tables/tbl-1", fake.token_for("pt-bob")).status, 200)
+	bob_bridge.path = "/tables/tbl-1"
+	await bob_app.resolve_route()
+	assert_eq(bob_app.screen_kind, "table")
+
+	await bob_app.leave_table()
+	assert_eq(bob_app.screen_kind, "home")
+	assert_eq(bob_bridge.path, "/")
+	assert_true(bob_app.table.is_empty())
+	assert_true(bob_app.game.is_empty())
+	assert_eq(bob_app.invitation_token, "")
+	assert_eq(bob_app.notice, "")
+	assert_eq(bob_app.poll_error, "")
+	assert_eq(fake.requests[-1].method, "DELETE")
+	assert_eq(fake.requests[-1].url, "https://server.test/v1/tables/tbl-1/members/pt-bob")
+	assert_eq(fake.requests[-1].token, "token-pt-bob")
+	assert_null(fake.requests[-1].body)
+	var former_member: ContractResult = fake.api(
+		"GET", "/v1/tables/tbl-1", fake.token_for("pt-bob")
+	)
+	assert_false(former_member.ok)
+	assert_eq(former_member.code, "not_a_member")
+
+
+func test_member_leave_failure_keeps_table_context() -> void:
+	var env := _make_app()
+	var fake = env.fake
+	_setup_game(fake, ["pt-alice", "pt-bob"])
+	fake.api("POST", "/v1/tables/tbl-1/games/game-1/start", fake.token_for("pt-alice"))
+
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	var bob_bridge: BrowserBridge = bob_env.bridge
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_app.game.get("status"), "active")
+
+	await bob_app.leave_table()
+	assert_eq(bob_app.screen_kind, "table")
+	assert_eq(bob_bridge.path, "/tables/tbl-1")
+	assert_eq(str(bob_app.table.get("table_id", "")), "tbl-1")
+	assert_eq(bob_app.table.get("members").size(), 2)
+	assert_eq(bob_app.game.get("status"), "active")
+	assert_eq(bob_app.notice, "A player in an active game cannot leave the table.")
+	var saw_delete := false
+	for request: Dictionary in fake.requests:
+		if str(request.get("method", "")) == "DELETE":
+			saw_delete = true
+			assert_eq(
+				str(request.get("url", "")),
+				"https://server.test/v1/tables/tbl-1/members/pt-bob",
+			)
+	assert_true(saw_delete)
+
+
+func test_organizer_cannot_leave_and_closes_table_with_contract_refresh() -> void:
+	var env := _make_app()
+	var app: SymposionApp = env.app
+	var fake = env.fake
+	await app.start()
+	await app.create_table()
+	await app.create_invitation()
+	await app.create_game("rock_paper_scissors")
+	await app.join_game()
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	(
+		fake
+		. api(
+			"POST",
+			"/v1/tables/tbl-1/games/game-1/players",
+			fake.token_for("pt-bob"),
+		)
+	)
+	await app.poll()
+	await app.start_game()
+	assert_eq(app.game.get("status"), "active")
+
+	var before_leave: int = fake.requests.size()
+	await app.leave_table()
+	assert_eq(fake.requests.size(), before_leave)
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.table.get("organizer_id"), "pt-alice")
+	assert_eq(app.game.get("status"), "active")
+
+	await app.close_table()
+	assert_eq(app.screen_kind, "table")
+	assert_eq(app.bridge.path, "/tables/tbl-1")
+	assert_eq(app.table.get("status"), "closed")
+	assert_eq(app.table.get("organizer_id"), "pt-alice")
+	assert_eq(app.table.get("current_game_id"), null)
+	assert_eq(app.game.get("status"), "cancelled")
+	assert_eq(app.invitation_token, "")
+	assert_eq(app.notice, "")
+	var saw_close := false
+	for request: Dictionary in fake.requests:
+		var url := str(request.get("url", ""))
+		if url.ends_with("/v1/tables/tbl-1/close"):
+			saw_close = true
+			assert_eq(str(request.get("method", "")), "POST")
+			assert_eq(str(request.get("token", "")), "token-pt-alice")
+		assert_false(url.ends_with("/cancel"), "close must not cancel games directly")
+	assert_true(saw_close)
+	var revoked_invite: ContractResult = (
+		fake
+		. api(
+			"POST",
+			"/v1/invitations/accept",
+			fake.token_for("pt-bob"),
+			{"token": "invite-token-1"},
+		)
+	)
+	assert_false(revoked_invite.ok)
+	assert_eq(revoked_invite.status, 409)
+	assert_eq(revoked_invite.reason, "table_closed")
+	assert_true(fake.api("GET", "/v1/tables/tbl-1", fake.token_for("pt-bob")).ok)
+
+
+func test_non_organizer_close_is_not_sent_and_errors_keep_table() -> void:
+	var env := _make_app()
+	var fake = env.fake
+	_setup_game(fake, ["pt-alice", "pt-bob"])
+	var bob_env := _bob_app(fake, "/tables/tbl-1")
+	var bob_app: SymposionApp = bob_env.app
+	await bob_app.start()
+	assert_eq(bob_app.screen_kind, "table")
+	var before: int = fake.requests.size()
+	await bob_app.close_table()
+	assert_eq(fake.requests.size(), before)
+	assert_eq(bob_app.table.get("status"), "open")
+	assert_eq(bob_app.screen_kind, "table")
+
+	var organizer_env := _make_app()
+	var organizer_app: SymposionApp = organizer_env.app
+	var organizer_fake = organizer_env.fake
+	await organizer_app.start()
+	await organizer_app.create_table()
+	organizer_fake.forced_failure_suffix = "/v1/tables/tbl-1/close"
+	organizer_fake.forced_failure = ContractResult.failure(
+		500, "internal_error", "temporarily down"
+	)
+	await organizer_app.close_table()
+	assert_eq(organizer_app.table.get("status"), "open")
+	assert_eq(organizer_app.screen_kind, "table")
+	assert_eq(organizer_app.notice, "temporarily down")
