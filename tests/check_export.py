@@ -23,6 +23,10 @@ REQUIRED_HTML = (
     "/symposion.js",
 )
 
+REQUIRED_PCK_ENTRIES = (
+    "profiles/rock_paper_scissors.json",
+)
+
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
@@ -46,6 +50,12 @@ def main() -> int:
                 "index.html integration scripts are out of order: "
                 "telegram-web-app.js must load before other scripts"
             )
+    pck = dist / "index.pck"
+    if pck.is_file():
+        payload = pck.read_bytes()
+        for entry in REQUIRED_PCK_ENTRIES:
+            if entry.encode("utf-8") not in payload:
+                errors.append(f"index.pck is missing bundled profile artifact: {entry}")
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)

@@ -1,10 +1,11 @@
 extends RefCounted
 
-## In-memory `/v1` contract server for client tests. It mirrors the published
-## protocol: table/game-session/RPS layers, table names and public identifiers,
-## explicit game_type discrimination, two or more RPS players, private choices,
-## explicit organizer reveal to generic `completed` status, and no winner
-## calculation.
+# gdlint: disable = max-returns
+
+## In-memory `/v3` contract server for client tests. It mirrors the published
+## protocol: host/member table roles, generic requests with explicit recipients
+## and typed fields, response visibility filtering, distinct close/reveal/cancel
+## lifecycle, idempotent retry, locked responses and no result calculation.
 
 const USERS := {
 	"pt-alice": {"display_name": "Alice", "username": "alice_w", "init_data": "init-alice"},
@@ -14,9 +15,10 @@ const USERS := {
 }
 const PUBLIC_IDS: Array[String] = ["A7F2", "B8C3", "C9D4"]
 
-var wire_version := 1
-var contract_version := "1.1.0"
-var game_types: Array = ["rock_paper_scissors"]
+var wire_version := 3
+var contract_version := "3.0.0"
+var field_types: Array = ["single_choice", "free_text"]
+var response_visibilities: Array = ["hidden_until_reveal", "host_visible"]
 var users: Dictionary = USERS.duplicate(true)
 var requests: Array = []
 var tables: Dictionary = {}
@@ -25,7 +27,7 @@ var forced_failure: ContractResult = null
 var forced_failure_suffix := ""
 var before_response: Callable
 var _table_counter := 0
-var _game_counter := 0
+var _request_counter := 0
 var _invitation_counter := 0
 
 
@@ -52,9 +54,9 @@ func request_json(
 	):
 		return forced_failure
 	var path := _path_of(url)
-	if path == "/api/v1/auth/telegram" and method == "POST":
+	if path.ends_with("/auth/telegram") and method == "POST":
 		return _auth_telegram(body)
-	if path == "/v1/protocol" and method == "GET":
+	if path == "/v3/protocol" and method == "GET":
 		return (
 			ContractResult
 			. success(
@@ -62,11 +64,12 @@ func request_json(
 				{
 					"wire_version": wire_version,
 					"contract_version": contract_version,
-					"game_types": game_types.duplicate(),
+					"field_types": field_types.duplicate(),
+					"response_visibilities": response_visibilities.duplicate(),
 				},
 			)
 		)
-	if not path.begins_with("/v1/"):
+	if not path.begins_with("/v3/"):
 		return _failure(404, "not_found", "No matching resource was found.")
 	var user_id := _user_from_token(token)
 	if user_id == "":
@@ -95,10 +98,8 @@ func request_json(
 	if route.size() == 3 and route[2] == "close" and method == "POST":
 		if not _is_member(table, user_id):
 			return _failure(403, "not_a_member", "Requester is not a member of this table.")
-		if table.organizer_id != user_id:
-			return _failure(
-				403, "not_organizer", "Only the table organizer may perform this operation."
-			)
+		if str(table.host_id) != user_id:
+			return _failure(403, "not_host", "Only the table host may perform this operation.")
 		_close_table(table)
 		return ContractResult.success(200, _table_view(table))
 	if route.size() == 4 and route[2] == "members" and method == "DELETE":
@@ -106,10 +107,8 @@ func request_json(
 	if route.size() == 3 and route[2] == "invitations":
 		if not _is_member(table, user_id):
 			return _failure(403, "not_a_member", "Requester is not a member of this table.")
-		if table.organizer_id != user_id:
-			return _failure(
-				403, "not_organizer", "Only the table organizer may perform this operation."
-			)
+		if str(table.host_id) != user_id:
+			return _failure(403, "not_host", "Only the table host may perform this operation.")
 		if method == "GET":
 			var active: Array = []
 			for invitation: Dictionary in table.invitations:
@@ -122,10 +121,8 @@ func request_json(
 	if not _is_member(table, user_id):
 		return _failure(403, "not_a_member", "Requester is not a member of this table.")
 	if route.size() == 3 and route[2] == "rename" and method == "POST":
-		if table.organizer_id != user_id:
-			return _failure(
-				403, "not_organizer", "Only the table organizer may perform this operation."
-			)
+		if str(table.host_id) != user_id:
+			return _failure(403, "not_host", "Only the table host may perform this operation.")
 		var rename_payload := _body_dict(body)
 		var name_value: Variant = rename_payload.get("name")
 		if not ContractValidate.is_valid_table_name(name_value):
@@ -134,126 +131,35 @@ func request_json(
 			return _failure(409, "conflict", "The table is closed.", "table_closed")
 		table.name = String(name_value)
 		return ContractResult.success(200, _table_view(table))
-	if route.size() == 3 and route[2] == "games":
+	if route.size() == 3 and route[2] == "requests":
 		if method == "GET":
-			var summaries: Array = []
-			for game: Dictionary in table.games:
-				summaries.append(_game_summary(game))
-			return ContractResult.success(200, {"games": summaries})
+			return _list_requests(table, user_id)
 		if method == "POST":
-			return _create_game(table, user_id, _body_dict(body))
-	if route.size() >= 4 and route[2] == "games":
-		var game_id := str(route[3])
-		var game := _find_game(table, game_id)
-		if game.is_empty():
+			if str(table.host_id) != user_id:
+				return _failure(403, "not_host", "Only the table host may perform this operation.")
+			if table.status == "closed":
+				return _failure(409, "conflict", "The table is closed.", "table_closed")
+			return _create_request(table, user_id, _body_dict(body))
+	if route.size() >= 4 and route[2] == "requests":
+		var request_id := str(route[3])
+		var request_record := _find_request(table, request_id)
+		if request_record.is_empty():
 			return _failure(404, "not_found", "No matching resource was found.")
 		if route.size() == 4 and method == "GET":
-			return ContractResult.success(200, _game_view(table, game, user_id))
-		if route.size() == 5 and route[4] == "players" and method == "POST":
-			if game.status != "open":
-				return _failure(
-					409,
-					"conflict",
-					"The game status does not allow this operation.",
-					"game_state_invalid"
-				)
-			if not game.player_ids.has(user_id):
-				game.player_ids.append(user_id)
-			return ContractResult.success(200, _game_view(table, game, user_id))
-		if route.size() == 5 and route[4] == "start" and method == "POST":
-			if table.organizer_id != user_id:
-				return _failure(
-					403, "not_organizer", "Only the table organizer may perform this operation."
-				)
-			if game.status != "open":
-				return _failure(
-					409,
-					"conflict",
-					"The game status does not allow this operation.",
-					"game_state_invalid"
-				)
-			if game.player_ids.size() < 2:
-				return _failure(
-					409, "conflict", "The game does not have enough players.", "not_enough_players"
-				)
-			game.status = "active"
-			return ContractResult.success(200, _game_view(table, game, user_id))
-		if route.size() == 5 and route[4] == "actions" and method == "POST":
-			if not game.player_ids.has(user_id):
-				return _failure(403, "not_a_player", "Requester is not a player in this game.")
-			var payload := _body_dict(body)
-			var action: Variant = payload.get("action")
-			var choice: Variant = payload.get("choice")
-			if (
-				game.game_type != ContractProtocol.RPS_GAME_TYPE
-				or payload.get("game_type") != ContractProtocol.RPS_GAME_TYPE
-				or action != "choose"
-				or typeof(choice) != TYPE_STRING
-				or not ContractProtocol.RPS_CHOICES.has(choice)
-			):
-				return _failure(
-					400, "invalid_request", "The request body does not satisfy the schema."
-				)
-			if game.status != "active":
-				return _failure(
-					409,
-					"conflict",
-					"The game status does not allow this operation.",
-					"game_state_invalid"
-				)
-			if game.choices.has(user_id):
-				if game.choices[user_id] != choice:
-					return _failure(
-						409,
-						"conflict",
-						"The player already submitted a different choice.",
-						"choice_locked"
-					)
-				return ContractResult.success(200, _game_view(table, game, user_id))
-			game.choices[user_id] = choice
-			return ContractResult.success(200, _game_view(table, game, user_id))
+			if not _is_reader(table, request_record, user_id):
+				return _no_reader_failure(table, user_id)
+			return ContractResult.success(200, _request_view(table, request_record, user_id))
+		if route.size() == 5 and route[4] == "responses" and method == "POST":
+			return _submit_response(table, request_record, user_id, _body_dict(body))
+		if route.size() == 5 and route[4] == "close" and method == "POST":
+			return _close_request(table, request_record, user_id)
 		if route.size() == 5 and route[4] == "reveal" and method == "POST":
-			if table.organizer_id != user_id:
-				return _failure(
-					403, "not_organizer", "Only the table organizer may perform this operation."
-				)
-			if game.game_type != ContractProtocol.RPS_GAME_TYPE:
-				return _failure(400, "invalid_request", "The requested game type is not supported.")
-			if game.status != "active":
-				return _failure(
-					409,
-					"conflict",
-					"The game status does not allow this operation.",
-					"game_state_invalid"
-				)
-			for player_id: String in game.player_ids:
-				if not game.choices.has(player_id):
-					return _failure(
-						409,
-						"conflict",
-						"Not every player has submitted a choice.",
-						"not_all_submitted"
-					)
-			game.status = "completed"
-			return ContractResult.success(200, _game_view(table, game, user_id))
+			return _reveal_request(table, request_record, user_id)
 		if route.size() == 5 and route[4] == "cancel" and method == "POST":
-			if table.organizer_id != user_id:
-				return _failure(
-					403, "not_organizer", "Only the table organizer may perform this operation."
-				)
-			if game.status != "open" and game.status != "active":
-				return _failure(
-					409,
-					"conflict",
-					"The game status does not allow this operation.",
-					"game_state_invalid"
-				)
-			game.status = "cancelled"
-			return ContractResult.success(200, _game_view(table, game, user_id))
+			return _cancel_request(table, request_record, user_id)
 	return _failure(404, "not_found", "No matching resource was found.")
 
 
-# gdlint: enable = max-returns
 func session_for(user_id: String) -> Dictionary:
 	var user: Dictionary = users.get(user_id, {})
 	return {
@@ -279,14 +185,14 @@ func api(method: String, path: String, token: String = "", body: Variant = null)
 
 func create_invitation_direct(table_id: String, actor_id: String) -> String:
 	var table: Dictionary = tables.get(table_id, {})
-	if table.is_empty() or table.organizer_id != actor_id:
+	if table.is_empty() or str(table.host_id) != actor_id:
 		return ""
 	var invitation := _create_invitation(table)
 	return str(invitation.get("token", ""))
 
 
-func game_count() -> int:
-	return _game_counter
+func request_count() -> int:
+	return _request_counter
 
 
 func rename_user(user_id: String, display_name: String) -> void:
@@ -313,10 +219,10 @@ func _create_table(user_id: String) -> ContractResult:
 		"name": "Table",
 		"public_id": PUBLIC_IDS[public_ids_index],
 		"status": "open",
-		"organizer_id": user_id,
+		"host_id": user_id,
 		"member_ids": [user_id],
 		"invitations": [],
-		"games": [],
+		"request_list": [],
 	}
 	tables[table.table_id] = table
 	return ContractResult.success(201, _table_view(table))
@@ -335,9 +241,9 @@ func _close_table(table: Dictionary) -> void:
 	for invitation: Dictionary in table.invitations:
 		tokens[str(invitation.token)]["revoked"] = true
 	table.invitations = []
-	for game: Dictionary in table.games:
-		if game.status == "open" or game.status == "active":
-			game.status = "cancelled"
+	for request_record: Dictionary in table.request_list:
+		if request_record.status == "open" or request_record.status == "closed":
+			request_record.status = "cancelled"
 
 
 func _remove_member(table: Dictionary, requester_id: String, target_id: String) -> ContractResult:
@@ -350,57 +256,42 @@ func _remove_member(table: Dictionary, requester_id: String, target_id: String) 
 			str(error.get("reason", "")),
 		)
 	table.member_ids.erase(target_id)
-	for game: Dictionary in table.games:
-		if game.status == "open" and game.player_ids.has(target_id):
-			game.player_ids.erase(target_id)
-			game.choices.erase(target_id)
 	return ContractResult.success(204, {})
 
 
 func _member_removal_error(
 	table: Dictionary, requester_id: String, target_id: String
 ) -> Dictionary:
-	var is_organizer: bool = table.organizer_id == requester_id
-	var error := {}
+	var is_host: bool = str(table.host_id) == requester_id
 	if not _is_member(table, requester_id):
-		error = {
+		return {
 			"status": 403,
 			"code": "not_a_member",
 			"message": "Requester is not a member of this table.",
 		}
-	elif requester_id != target_id and not is_organizer:
-		error = {
+	if requester_id != target_id and not is_host:
+		return {
 			"status": 403,
-			"code": "not_organizer",
-			"message": "Only the table organizer may perform this operation.",
+			"code": "not_host",
+			"message": "Only the table host may perform this operation.",
 		}
-	elif requester_id == target_id and is_organizer:
-		error = {
+	if requester_id == target_id and is_host:
+		return {
 			"status": 409,
 			"code": "conflict",
-			"message": "The organizer must close the table instead of leaving.",
-			"reason": "organizer_must_close",
+			"message": "The host must close the table instead of leaving.",
+			"reason": "host_must_close",
 		}
-	elif table.status == "closed":
-		error = {
+	if table.status == "closed":
+		return {
 			"status": 409,
 			"code": "conflict",
 			"message": "The table is closed.",
 			"reason": "table_closed",
 		}
-	elif not table.member_ids.has(target_id):
-		error = {"status": 404, "code": "not_found", "message": "No matching resource was found."}
-	else:
-		for game: Dictionary in table.games:
-			if game.status == "active" and game.player_ids.has(target_id):
-				error = {
-					"status": 409,
-					"code": "conflict",
-					"message": "The member is playing an active game.",
-					"reason": "active_game_member",
-				}
-				break
-	return error
+	if not table.member_ids.has(target_id):
+		return {"status": 404, "code": "not_found", "message": "No matching resource was found."}
+	return {}
 
 
 func _create_invitation(table: Dictionary) -> Dictionary:
@@ -434,55 +325,292 @@ func _accept_invitation(user_id: String, payload: Dictionary) -> ContractResult:
 	return ContractResult.success(200, _table_view(table))
 
 
-func _create_game(table: Dictionary, user_id: String, payload: Dictionary) -> ContractResult:
-	if table.organizer_id != user_id:
-		return _failure(
-			403, "not_organizer", "Only the table organizer may perform this operation."
-		)
-	if table.status == "closed":
-		return _failure(409, "conflict", "The table is closed.", "table_closed")
-	var game_type: Variant = payload.get("game_type")
-	if typeof(game_type) != TYPE_STRING or not game_types.has(game_type):
-		return _failure(400, "invalid_request", "The requested game type is not supported.")
-	for existing: Dictionary in table.games:
-		if existing.status == "open" or existing.status == "active":
-			return _failure(
-				409,
-				"conflict",
-				"A game is already open or active at this table.",
-				"game_in_progress"
+func _list_requests(table: Dictionary, viewer_id: String) -> ContractResult:
+	var summaries: Array = []
+	for request_record: Dictionary in table.request_list:
+		if viewer_id == str(table.host_id) or request_record.recipients.has(viewer_id):
+			(
+				summaries
+				. append(
+					{
+						"request_id": request_record.request_id,
+						"table_id": table.table_id,
+						"title": request_record.title,
+						"status": request_record.status,
+						"response_visibility": request_record.response_visibility,
+						"recipient_ids": request_record.recipients.duplicate(),
+					}
+				)
 			)
-	_game_counter += 1
-	var new_game := {
-		"game_id": "game-%d" % _game_counter,
+	return ContractResult.success(200, {"requests": summaries})
+
+
+func _create_request(table: Dictionary, host_id: String, payload: Dictionary) -> ContractResult:
+	var title_value: Variant = payload.get("title")
+	var content_value: Variant = payload.get("content")
+	var visibility_value: Variant = payload.get("response_visibility")
+	if (
+		not ContractValidate.is_valid_request_title(title_value)
+		or not ContractValidate.is_valid_request_content(content_value)
+		or typeof(visibility_value) != TYPE_STRING
+		or not response_visibilities.has(visibility_value)
+	):
+		return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+	var fields_value: Variant = payload.get("fields")
+	if typeof(fields_value) != TYPE_ARRAY or fields_value.is_empty():
+		return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+	var fields: Array = []
+	var seen_keys := {}
+	for field_value: Variant in fields_value:
+		var checked := ContractValidate.expect_request_field(field_value)
+		if not checked.ok:
+			return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+		var normalized: Dictionary = checked.value
+		if not field_types.has(str(normalized.get("type", ""))):
+			return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+		var key := str(normalized.get("key", ""))
+		if seen_keys.has(key):
+			return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+		seen_keys[key] = true
+		fields.append(normalized)
+	var recipients_value: Variant = payload.get("recipients")
+	if typeof(recipients_value) != TYPE_ARRAY or recipients_value.is_empty():
+		return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+	var chosen := {}
+	for recipient_value: Variant in recipients_value:
+		var participant_id := str(recipient_value)
+		if (
+			typeof(recipient_value) != TYPE_STRING
+			or participant_id == ""
+			or chosen.has(participant_id)
+			or not table.member_ids.has(participant_id)
+		):
+			return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+		chosen[participant_id] = true
+	var recipients: Array = []
+	for member_id: String in table.member_ids:
+		if chosen.has(member_id):
+			recipients.append(member_id)
+	_request_counter += 1
+	var request_record := {
+		"request_id": "req-%d" % _request_counter,
 		"table_id": table.table_id,
-		"game_type": str(game_type),
+		"title": String(title_value),
+		"content": String(content_value),
+		"fields": fields,
+		"recipients": recipients,
+		"response_visibility": String(visibility_value),
 		"status": "open",
-		"player_ids": [],
-		"choices": {},
+		"responses": {},
 	}
-	table.games.append(new_game)
-	return ContractResult.success(201, _game_view(table, new_game, user_id))
+	table.request_list.append(request_record)
+	return ContractResult.success(201, _request_view(table, request_record, host_id))
 
 
-func _find_game(table: Dictionary, game_id: String) -> Dictionary:
-	for game: Dictionary in table.games:
-		if str(game.game_id) == game_id:
-			return game
+func _find_request(table: Dictionary, request_id: String) -> Dictionary:
+	for request_record: Dictionary in table.request_list:
+		if str(request_record.request_id) == request_id:
+			return request_record
 	return {}
 
 
+func _is_reader(table: Dictionary, request_record: Dictionary, user_id: String) -> bool:
+	if not _is_member(table, user_id):
+		return false
+	return str(table.host_id) == user_id or request_record.recipients.has(user_id)
+
+
+func _no_reader_failure(table: Dictionary, user_id: String) -> ContractResult:
+	if not _is_member(table, user_id):
+		return _failure(403, "not_a_member", "Requester is not a member of this table.")
+	return _failure(
+		403, "not_a_recipient", "Requester is not an authorized recipient of this request."
+	)
+
+
+func _submit_response(
+	table: Dictionary, request_record: Dictionary, user_id: String, payload: Dictionary
+) -> ContractResult:
+	if not _is_member(table, user_id):
+		return _failure(403, "not_a_member", "Requester is not a member of this table.")
+	if not request_record.recipients.has(user_id):
+		return _failure(
+			403, "not_a_recipient", "Requester is not an authorized recipient of this request."
+		)
+	if table.status == "closed":
+		return _failure(409, "conflict", "The table is closed.", "table_closed")
+	if str(request_record.status) != "open":
+		return _failure(
+			409,
+			"conflict",
+			"The request is no longer accepting responses.",
+			"request_state_invalid"
+		)
+	var content: Variant = payload.get("content")
+	if typeof(content) != TYPE_DICTIONARY:
+		return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+	var valid := _valid_response_content(request_record, content)
+	if not valid:
+		return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+	var responses: Dictionary = request_record.responses
+	if responses.has(user_id):
+		if responses[user_id] == content:
+			return ContractResult.success(200, _request_view(table, request_record, user_id))
+		return _failure(
+			409, "conflict", "A different response is already locked in.", "response_locked"
+		)
+	responses[user_id] = content.duplicate(true)
+	return ContractResult.success(200, _request_view(table, request_record, user_id))
+
+
+func _valid_response_content(request_record: Dictionary, content: Dictionary) -> bool:
+	var fields: Array = request_record.fields
+	if content.size() != fields.size():
+		return false
+	for field_value: Variant in fields:
+		var field: Dictionary = field_value
+		var key := str(field.get("key", ""))
+		if not content.has(key):
+			return false
+		var value: Variant = content.get(key)
+		match str(field.get("type", "")):
+			"single_choice":
+				if typeof(value) != TYPE_STRING:
+					return false
+				var found := false
+				for option_value: Variant in field.get("options", []):
+					if (
+						typeof(option_value) == TYPE_DICTIONARY
+						and str(option_value.get("value", "")) == String(value)
+					):
+						found = true
+						break
+				if not found:
+					return false
+			"free_text":
+				if typeof(value) != TYPE_STRING:
+					return false
+				var text := String(value)
+				if text.length() < 1 or text.length() > int(field.get("max_length", 0)):
+					return false
+			_:
+				return false
+	return true
+
+
+func _close_request(
+	table: Dictionary, request_record: Dictionary, user_id: String
+) -> ContractResult:
+	var authority := _request_host_action_failure(table, user_id)
+	if authority != null:
+		return authority
+	if str(request_record.status) == "revealed" or str(request_record.status) == "cancelled":
+		return _failure(
+			409,
+			"conflict",
+			"The request state does not allow this operation.",
+			"request_state_invalid"
+		)
+	request_record.status = "closed"
+	return ContractResult.success(200, _request_view(table, request_record, user_id))
+
+
+func _reveal_request(
+	table: Dictionary, request_record: Dictionary, user_id: String
+) -> ContractResult:
+	var authority := _request_host_action_failure(table, user_id)
+	if authority != null:
+		return authority
+	if str(request_record.status) == "cancelled":
+		return _failure(
+			409,
+			"conflict",
+			"The request state does not allow this operation.",
+			"request_state_invalid"
+		)
+	request_record.status = "revealed"
+	return ContractResult.success(200, _request_view(table, request_record, user_id))
+
+
+func _cancel_request(
+	table: Dictionary, request_record: Dictionary, user_id: String
+) -> ContractResult:
+	var authority := _request_host_action_failure(table, user_id)
+	if authority != null:
+		return authority
+	if str(request_record.status) == "revealed":
+		return _failure(
+			409,
+			"conflict",
+			"The request state does not allow this operation.",
+			"request_state_invalid"
+		)
+	request_record.status = "cancelled"
+	return ContractResult.success(200, _request_view(table, request_record, user_id))
+
+
+func _request_host_action_failure(table: Dictionary, user_id: String) -> ContractResult:
+	if not _is_member(table, user_id):
+		return _failure(403, "not_a_member", "Requester is not a member of this table.")
+	if str(table.host_id) != user_id:
+		return _failure(403, "not_host", "Only the table host may perform this operation.")
+	if table.status == "closed":
+		return _failure(409, "conflict", "The table is closed.", "table_closed")
+	return null
+
+
+func _request_view(table: Dictionary, request_record: Dictionary, viewer_id: String) -> Dictionary:
+	var responses: Array = []
+	var is_host: bool = str(table.host_id) == viewer_id
+	var status := str(request_record.status)
+	var visibility := str(request_record.response_visibility)
+	for recipient_id: String in request_record.recipients:
+		var responded: bool = request_record.responses.has(recipient_id)
+		var content: Variant = null
+		if responded:
+			if status == "revealed":
+				content = request_record.responses[recipient_id].duplicate(true)
+			elif visibility == "host_visible" and is_host:
+				content = request_record.responses[recipient_id].duplicate(true)
+			elif recipient_id == viewer_id:
+				content = request_record.responses[recipient_id].duplicate(true)
+		(
+			responses
+			. append(
+				{
+					"participant_id": recipient_id,
+					"responded": responded,
+					"content": content,
+				}
+			)
+		)
+	var is_recipient: bool = request_record.recipients.has(viewer_id)
+	var responded_self: bool = is_recipient and request_record.responses.has(viewer_id)
+	return {
+		"request_id": request_record.request_id,
+		"table_id": table.table_id,
+		"title": request_record.title,
+		"content": request_record.content,
+		"fields": request_record.fields.duplicate(true),
+		"recipients": request_record.recipients.duplicate(),
+		"response_visibility": visibility,
+		"status": status,
+		"you":
+		{
+			"participant_id": viewer_id,
+			"is_recipient": is_recipient,
+			"responded": responded_self,
+		},
+		"responses": responses,
+	}
+
+
 func _table_view(table: Dictionary) -> Dictionary:
-	var current_game: Variant = null
-	for game: Dictionary in table.games:
-		if game.status == "open" or game.status == "active":
-			current_game = game.game_id
-			break
 	var members: Array = []
 	for participant_id: String in table.member_ids:
 		var member := {
 			"participant_id": participant_id,
-			"role": "organizer" if participant_id == table.organizer_id else "member",
+			"role": "host" if participant_id == table.host_id else "member",
 		}
 		var user: Dictionary = users.get(participant_id, {})
 		if user.has("display_name"):
@@ -495,61 +623,8 @@ func _table_view(table: Dictionary) -> Dictionary:
 		"name": table.name,
 		"public_id": table.public_id,
 		"status": table.status,
-		"organizer_id": table.organizer_id,
+		"host_id": table.host_id,
 		"members": members,
-		"current_game_id": current_game,
-	}
-
-
-func _game_summary(game: Dictionary) -> Dictionary:
-	return {
-		"game_id": game.game_id,
-		"game_type": game.game_type,
-		"status": game.status,
-		"player_ids": game.player_ids.duplicate(),
-	}
-
-
-func _game_view(table: Dictionary, game: Dictionary, viewer_id: String) -> Dictionary:
-	var is_player: bool = game.player_ids.has(viewer_id)
-	var players: Array = []
-	if str(game.game_type) == ContractProtocol.RPS_GAME_TYPE:
-		for participant_id: String in game.player_ids:
-			var submitted: bool = game.choices.has(participant_id)
-			var choice: Variant = null
-			if game.status == "completed":
-				submitted = true
-				choice = game.choices.get(participant_id)
-			elif (
-				(game.status == "active" or game.status == "cancelled")
-				and participant_id == viewer_id
-				and submitted
-			):
-				choice = game.choices.get(participant_id)
-			(
-				players
-				. append(
-					{
-						"participant_id": participant_id,
-						"submitted": submitted,
-						"choice": choice,
-					}
-				)
-			)
-	else:
-		for participant_id: String in game.player_ids:
-			players.append({"participant_id": participant_id})
-	return {
-		"game_id": game.game_id,
-		"table_id": table.table_id,
-		"game_type": game.game_type,
-		"status": game.status,
-		"you":
-		{
-			"participant_id": viewer_id,
-			"role": "player" if is_player else "observer",
-		},
-		"players": players,
 	}
 
 

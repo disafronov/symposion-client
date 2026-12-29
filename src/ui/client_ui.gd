@@ -31,6 +31,13 @@ var _built := false
 var _invite_expanded := false
 var _invite_table_id := ""
 var _confirm_close_table_id := ""
+var _composition_error := ""
+var _manual_table_id := ""
+var _manual_draft: Dictionary = {}
+var _profile_table_id := ""
+var _profile_host_choice: Dictionary = {}
+var _profile_recipient_selection: Dictionary = {}
+var _manual_field_serial := 0
 
 
 func bind(p_app: SymposionApp, p_qr_provider: QrProvider) -> void:
@@ -53,6 +60,7 @@ func render() -> void:
 	if table_id != _invite_table_id:
 		_invite_expanded = false
 		_invite_table_id = table_id
+	_prepare_composition_state(table_id)
 	var saved_scroll := _scroll.scroll_vertical
 	for child: Node in _content.get_children():
 		_content.remove_child(child)
@@ -60,6 +68,7 @@ func render() -> void:
 	_who_label.text = _who_text()
 	if app.screen_kind != "table":
 		_confirm_close_table_id = ""
+		_composition_error = ""
 	match app.screen_kind:
 		"loading":
 			_render_loading()
@@ -80,6 +89,54 @@ func render() -> void:
 		_:
 			_render_loading()
 	_scroll.scroll_vertical = saved_scroll
+
+
+func _prepare_composition_state(table_id: String) -> void:
+	if table_id != _manual_table_id:
+		_manual_table_id = table_id
+		_manual_draft = {
+			"title": "",
+			"content": "",
+			"visibility": "hidden_until_reveal",
+			"fields": [],
+			"host_participates": false,
+			"recipient_selection": {},
+		}
+		_manual_field_serial = 0
+		_composition_error = ""
+	if table_id != _profile_table_id:
+		_profile_table_id = table_id
+		_profile_host_choice = {}
+		_profile_recipient_selection = {}
+	if table_id == "":
+		return
+	var ordinary_ids := _ordinary_member_ids()
+	var selection: Dictionary = _manual_draft.get("recipient_selection", {})
+	for member_id: String in ordinary_ids:
+		if not selection.has(member_id):
+			selection[member_id] = true
+	_manual_draft["recipient_selection"] = selection
+	for profile_value: Variant in app.bundled_profiles:
+		if typeof(profile_value) != TYPE_DICTIONARY:
+			continue
+		var profile_id := str(profile_value.get("profile_id", ""))
+		var profile_selection: Dictionary = _profile_recipient_selection.get(profile_id, {})
+		for member_id: String in ordinary_ids:
+			if not profile_selection.has(member_id):
+				profile_selection[member_id] = true
+		_profile_recipient_selection[profile_id] = profile_selection
+
+
+func _ordinary_member_ids() -> Array[String]:
+	var ids: Array[String] = []
+	var host_id := str(app.table.get("host_id", ""))
+	for member_value: Variant in app.table.get("members", []):
+		if typeof(member_value) != TYPE_DICTIONARY:
+			continue
+		var participant_id := str(member_value.get("participant_id", ""))
+		if participant_id != "" and participant_id != host_id:
+			ids.append(participant_id)
+	return ids
 
 
 func _build_shell() -> void:
@@ -125,19 +182,6 @@ func _build_shell() -> void:
 	_who_label.add_theme_font_size_override("font_size", 13)
 	topbar.add_child(_who_label)
 
-	_session_button = Button.new()
-	_session_button.name = "ResetSessionButton"
-	_session_button.text = "Reset session"
-	_session_button.flat = true
-	_session_button.tooltip_text = "Clear the stored session and sign in again"
-	_session_button.custom_minimum_size = Vector2(0, 48)
-	_session_button.add_theme_font_size_override("font_size", 13)
-	_session_button.add_theme_color_override("font_color", COLOR_MUTED)
-	_session_button.add_theme_color_override("font_hover_color", COLOR_INK)
-	_session_button.add_theme_color_override("font_pressed_color", COLOR_INK)
-	_session_button.pressed.connect(_on_reset_session_pressed)
-	topbar.add_child(_session_button)
-
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -149,6 +193,19 @@ func _build_shell() -> void:
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 12)
 	_scroll.add_child(_content)
+
+	_session_button = Button.new()
+	_session_button.name = "ResetSessionButton"
+	_session_button.text = "Reset session"
+	_session_button.flat = true
+	_session_button.tooltip_text = "Clear the stored session and sign in again"
+	_session_button.custom_minimum_size = Vector2(0, 48)
+	_session_button.add_theme_font_size_override("font_size", 13)
+	_session_button.add_theme_color_override("font_color", COLOR_MUTED)
+	_session_button.add_theme_color_override("font_hover_color", COLOR_INK)
+	_session_button.add_theme_color_override("font_pressed_color", COLOR_INK)
+	_session_button.pressed.connect(_on_reset_session_pressed)
+	layout.add_child(_session_button)
 
 
 func _who_text() -> String:
@@ -189,55 +246,45 @@ func _render_auth() -> void:
 
 func _render_home() -> void:
 	var card := _add_card()
-	_add_title(card, "Digital tables for games in person")
+	var heading := _add_title(card, "Symposion")
+	heading.name = "HomeHeading"
 	_add_label(
 		card,
-		(
-			"Create a table, share the link or QR code, and play rock-paper-scissors "
-			+ "together. The game is always free."
-		),
+		"Digital tables for decisions and games in person. Create a table and share it.",
 		COLOR_MUTED,
 	)
 	if app.screen_message != "":
 		_add_notice(card, app.screen_message, true)
+	_render_home_tables()
+	var create_card := _add_card()
+	create_card.name = "HomeCreateCard"
 	var create_text := "Creating..." if app.busy else "Create a table"
-	_add_button(card, create_text, _on_create_table_pressed, true, app.busy, "CreateTableButton")
-
-	_render_my_tables()
-
-	var join_card := _add_card()
-	_add_heading(join_card, "Join a table")
-	_add_label(join_card, "Invite link or code", COLOR_MUTED, 13)
-	var invite_input := LineEdit.new()
-	invite_input.name = "InviteInput"
-	invite_input.text = app.invite_value
-	invite_input.placeholder_text = "https://.../join/TOKEN or TOKEN"
-	invite_input.custom_minimum_size = Vector2(0, 48)
-	invite_input.add_theme_font_size_override("font_size", 16)
-	invite_input.text_submitted.connect(_on_invite_submitted)
-	join_card.add_child(invite_input)
-	_add_button(join_card, "Join", _on_join_pressed, false, false, "JoinButton")
+	_add_button(
+		create_card, create_text, _on_create_table_pressed, true, app.busy, "CreateTableButton"
+	)
 
 
-## Renders the server-authoritative list of the user's open tables on Home.
-func _render_my_tables() -> void:
-	var card := _add_card()
-	card.name = "MyTablesCard"
-	_add_heading(card, "My tables")
+## Renders the server-authoritative open tables as the first functional Home
+## content, without a "My tables" heading or empty-state message.
+func _render_home_tables() -> void:
 	if app.my_tables_loading:
-		var loading := _add_label(card, "Loading your tables...", COLOR_MUTED)
+		var loading_card := _add_card()
+		loading_card.name = "HomeTablesCard"
+		var loading := _add_label(loading_card, "Loading your tables...", COLOR_MUTED)
 		loading.name = "MyTablesLoading"
 		return
 	if app.my_tables_error != "":
-		_add_notice(card, app.my_tables_error, true, false, "MyTablesError")
+		var error_card := _add_card()
+		error_card.name = "HomeTablesCard"
+		_add_notice(error_card, app.my_tables_error, true, false, "MyTablesError")
 		_add_button(
-			card, "Retry", _on_refresh_my_tables_pressed, false, false, "RetryMyTablesButton"
+			error_card, "Retry", _on_refresh_my_tables_pressed, false, false, "RetryMyTablesButton"
 		)
 		return
 	if app.my_tables.is_empty():
-		var empty := _add_label(card, "You have no open tables yet.", COLOR_MUTED)
-		empty.name = "MyTablesEmpty"
 		return
+	var card := _add_card()
+	card.name = "HomeTablesCard"
 	var me := app.self_participant_id()
 	for table_value: Variant in app.my_tables:
 		if typeof(table_value) != TYPE_DICTIONARY:
@@ -256,7 +303,7 @@ func _render_my_tables() -> void:
 			"MyTable_%s" % table_id
 		)
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var role := "organizer" if str(table.get("organizer_id", "")) == me else "member"
+		var role := "host" if str(table.get("host_id", "")) == me else "member"
 		var meta_text := (
 			"%s - %s"
 			% [
@@ -291,9 +338,8 @@ func _render_not_found() -> void:
 
 func _render_table() -> void:
 	var table := app.table
-	var game := app.game
 	var me := app.self_participant_id()
-	var is_organizer := str(table.get("organizer_id", "")) == me
+	var is_host := str(table.get("host_id", "")) == me
 	var is_closed := str(table.get("status", "")) == "closed"
 
 	var table_card := _add_card()
@@ -305,7 +351,7 @@ func _render_table() -> void:
 	if is_closed:
 		var closed_label := _add_label(table_card, "Closed", COLOR_DANGER_INK, 14)
 		closed_label.name = "TableClosedStatus"
-	if is_organizer and not is_closed:
+	if is_host and not is_closed:
 		_render_rename_control(table_card)
 	_add_heading(table_card, "Members")
 	for member_value: Variant in table.get("members", []):
@@ -314,8 +360,8 @@ func _render_table() -> void:
 		var member: Dictionary = member_value
 		var participant_id := str(member.get("participant_id", ""))
 		var line := _profile_label(participant_id, me)
-		if str(member.get("role", "")) == "organizer":
-			line += " (organizer)"
+		if str(member.get("role", "")) == "host":
+			line += " [Host]"
 		var member_label := _add_label(table_card, line, COLOR_INK)
 		member_label.name = "Member_%s" % participant_id
 
@@ -327,29 +373,268 @@ func _render_table() -> void:
 			true,
 			"PollErrorNotice",
 		)
+	if app.notice != "":
+		_add_notice(_content, app.notice, true, false, "TableNotice")
 
-	if is_organizer and not is_closed:
+	if is_host and not is_closed:
 		_render_invite_card()
+	_render_requests_list()
+	_render_request_detail(is_host, is_closed)
+	if is_host and not is_closed:
+		_render_host_composition()
+	_render_table_actions(table, is_host, is_closed)
 
-	_render_game_card(game, me, is_organizer, is_closed)
-	_render_table_actions(table, is_organizer, is_closed)
+
+func _render_requests_list() -> void:
+	var card := _add_card()
+	card.name = "RequestsCard"
+	_add_heading(card, "Requests")
+	if app.requests.is_empty():
+		_add_label(card, "No requests yet.", COLOR_MUTED)
+		return
+	for summary_value: Variant in app.requests:
+		if typeof(summary_value) != TYPE_DICTIONARY:
+			continue
+		var summary: Dictionary = summary_value
+		var request_id := str(summary.get("request_id", ""))
+		var label := (
+			"%s - %s"
+			% [
+				str(summary.get("title", "")),
+				ContractProtocol.request_status_label(str(summary.get("status", ""))),
+			]
+		)
+		var button := _add_button(
+			card,
+			label,
+			_on_select_request_pressed.bind(request_id),
+			false,
+			app.busy,
+			"RequestSummary_%s" % request_id
+		)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if request_id == app.selected_request_id:
+			button.add_theme_color_override("font_color", COLOR_ACCENT)
 
 
-## Renders distinct membership actions: non-organizers leave, organizers close.
-func _render_table_actions(table: Dictionary, is_organizer: bool, is_closed: bool) -> void:
+func _render_request_detail(is_host: bool, is_closed: bool) -> void:
+	var request := app.request
+	if request.is_empty():
+		return
+	var card := _add_card()
+	card.name = "RequestCard"
+	var title_label := _add_heading(card, str(request.get("title", "")))
+	title_label.name = "RequestTitle"
+	var status_text := (
+		"Status: %s" % ContractProtocol.request_status_label(str(request.get("status", "")))
+	)
+	var status_label := _add_label(card, status_text, COLOR_MUTED, 13)
+	status_label.name = "RequestStatus"
+	var visibility := str(request.get("response_visibility", ""))
+	var visibility_label := _add_label(
+		card,
+		"Visibility: %s" % ContractProtocol.response_visibility_label(visibility),
+		COLOR_MUTED,
+		13
+	)
+	visibility_label.name = "RequestVisibility"
+	var content_label := _add_label(card, str(request.get("content", "")), COLOR_INK)
+	content_label.name = "RequestContent"
+
+	var fields: Array = request.get("fields", [])
+	var fields_supported := _render_request_fields(card, fields)
+	var visibility_supported := ContractProtocol.is_known_response_visibility(visibility)
+	if not visibility_supported:
+		_add_notice(
+			card,
+			"This request uses a response visibility mode this client does not support.",
+			true,
+			false,
+			"UnsupportedVisibilityNotice",
+		)
+	if not fields_supported:
+		_add_notice(
+			card,
+			"This request contains an unsupported input field type.",
+			true,
+			false,
+			"UnsupportedFieldNotice",
+		)
+
+	var status := str(request.get("status", ""))
+	var you: Dictionary = request.get("you", {})
+	var is_recipient := bool(you.get("is_recipient", false))
+	var responded := bool(you.get("responded", false))
+	if is_recipient:
+		if status == "open" and not responded:
+			if fields_supported and visibility_supported:
+				_add_button(
+					card,
+					"Submit response",
+					_on_submit_response_pressed,
+					true,
+					app.busy,
+					"SubmitResponseButton"
+				)
+		elif responded:
+			var recorded := _add_label(card, "Response recorded.", COLOR_INK)
+			recorded.name = "ResponseRecorded"
+		elif status != "open":
+			_add_label(card, "This request is no longer accepting responses.", COLOR_MUTED)
+	else:
+		var observer := _add_label(card, "You are not a recipient of this request.", COLOR_MUTED)
+		observer.name = "NotRecipientNotice"
+
+	_render_request_responses(card, request, fields)
+
+	if is_host and not is_closed and visibility_supported:
+		_render_request_host_actions(card, status)
+
+
+func _render_request_fields(card: VBoxContainer, fields: Array) -> bool:
+	var all_supported := true
+	for field_value: Variant in fields:
+		if typeof(field_value) != TYPE_DICTIONARY:
+			all_supported = false
+			continue
+		var field: Dictionary = field_value
+		var field_type := str(field.get("type", ""))
+		var field_key := str(field.get("key", ""))
+		var field_label := str(field.get("label", field_key))
+		match field_type:
+			"single_choice":
+				var label := _add_label(card, field_label, COLOR_MUTED, 13)
+				label.name = "FieldLabel_%s" % field_key
+				var options := OptionButton.new()
+				options.name = "RequestField_%s" % field_key
+				options.custom_minimum_size = Vector2(0, 48)
+				options.add_theme_font_size_override("font_size", 16)
+				var option_values: Array = []
+				for option_value: Variant in field.get("options", []):
+					if typeof(option_value) != TYPE_DICTIONARY:
+						continue
+					var option: Dictionary = option_value
+					var value := str(option.get("value", ""))
+					var option_label := str(option.get("label", value))
+					options.add_item(option_label)
+					options.set_item_metadata(options.item_count - 1, value)
+					option_values.append(value)
+				if options.item_count > 0:
+					options.select(0)
+				card.add_child(options)
+			"free_text":
+				var label := _add_label(card, field_label, COLOR_MUTED, 13)
+				label.name = "FieldLabel_%s" % field_key
+				var input := LineEdit.new()
+				input.name = "RequestField_%s" % field_key
+				input.max_length = int(field.get("max_length", 200))
+				input.custom_minimum_size = Vector2(0, 48)
+				input.add_theme_font_size_override("font_size", 16)
+				input.placeholder_text = field_label
+				card.add_child(input)
+			_:
+				all_supported = false
+				var unsupported := _add_label(
+					card,
+					"Unsupported field type: %s" % field_type,
+					COLOR_DANGER_INK,
+				)
+				unsupported.name = "UnsupportedField_%s" % field_key
+	return all_supported
+
+
+func _render_request_responses(card: VBoxContainer, request: Dictionary, fields: Array) -> void:
+	_add_heading(card, "Responses")
+	var me := app.self_participant_id()
+	var responses: Array = request.get("responses", [])
+	var recipients: Array = request.get("recipients", [])
+	var any := false
+	for index: int in responses.size():
+		if typeof(responses[index]) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = responses[index]
+		var participant_id := str(entry.get("participant_id", ""))
+		var responded := bool(entry.get("responded", false))
+		var content: Variant = entry.get("content")
+		var text := _profile_label(participant_id, me)
+		if responded:
+			if typeof(content) == TYPE_DICTIONARY:
+				var formatted := _format_response_content(content, fields)
+				text += " - %s" % (formatted if formatted != "" else "Submitted")
+			else:
+				text += " - Submitted"
+		else:
+			text += " - Not responded"
+		var label := _add_label(card, text, COLOR_INK)
+		label.name = "Response_%s" % participant_id
+		any = true
+	if not any:
+		_add_label(card, "No recipients.", COLOR_MUTED)
+
+
+func _format_response_content(content: Dictionary, fields: Array) -> String:
+	var parts: Array[String] = []
+	for field_value: Variant in fields:
+		if typeof(field_value) != TYPE_DICTIONARY:
+			continue
+		var field: Dictionary = field_value
+		var key := str(field.get("key", ""))
+		if not content.has(key):
+			continue
+		var value: Variant = content.get(key)
+		var display := _format_field_value(field, value)
+		parts.append("%s: %s" % [str(field.get("label", key)), display])
+	return ", ".join(parts)
+
+
+func _format_field_value(field: Dictionary, value: Variant) -> String:
+	if str(field.get("type", "")) == "single_choice" and typeof(value) == TYPE_STRING:
+		for option_value: Variant in field.get("options", []):
+			if (
+				typeof(option_value) == TYPE_DICTIONARY
+				and str(option_value.get("value", "")) == String(value)
+			):
+				return str(option_value.get("label", String(value)))
+	if typeof(value) == TYPE_STRING:
+		return String(value)
+	return JSON.stringify(value)
+
+
+func _render_request_host_actions(card: VBoxContainer, status: String) -> void:
+	if status != "open" and status != "closed":
+		return
+	_add_heading(card, "Host actions")
+	if status == "open":
+		_add_button(
+			card,
+			"Close collection",
+			_on_close_request_pressed,
+			false,
+			app.busy,
+			"CloseRequestButton"
+		)
+	_add_button(
+		card, "Reveal responses", _on_reveal_request_pressed, true, app.busy, "RevealRequestButton"
+	)
+	_add_button(
+		card, "Cancel request", _on_cancel_request_pressed, false, app.busy, "CancelRequestButton"
+	)
+
+
+func _render_table_actions(table: Dictionary, is_host: bool, is_closed: bool) -> void:
 	var table_id := str(table.get("table_id", ""))
 	if is_closed:
 		_confirm_close_table_id = ""
 		return
 	var card := _add_card()
 	_add_heading(card, "Table actions")
-	if is_organizer:
+	if is_host:
 		if _confirm_close_table_id == table_id:
 			_add_notice(
 				card,
 				(
 					"Closing the table is final. Invitations are revoked and any open or "
-					+ "active game is cancelled. This cannot be undone."
+					+ "closed request is cancelled. This cannot be undone."
 				),
 				true,
 			)
@@ -462,205 +747,376 @@ func _render_invite_card() -> void:
 	_add_label(card, "QR unavailable", COLOR_MUTED, 13)
 
 
-func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_closed: bool) -> void:
+func _render_host_composition() -> void:
+	_render_profile_composition()
+	_render_manual_composition()
+
+
+func _render_profile_composition() -> void:
 	var card := _add_card()
-	if game.is_empty():
-		_add_heading(card, "Game")
-		if is_closed:
-			_add_label(card, "This table is closed.", COLOR_MUTED)
-		elif is_organizer:
-			_add_label(card, "Choose a game for this table.", COLOR_MUTED)
-			_add_game_buttons(card, "Start", "CreateGameButton")
-		else:
-			_add_label(card, "Waiting for the organizer to choose a game.", COLOR_MUTED)
-		if app.notice != "":
-			_add_notice(card, app.notice, true)
+	card.name = "ProfilesCard"
+	_add_heading(card, "Built-in profiles")
+	if app.profiles_error != "":
+		_add_notice(card, app.profiles_error, true, false, "ProfilesError")
 		return
-
-	var game_type := str(game.get("game_type", ""))
-	var status := str(game.get("status", ""))
-	var is_rps := game_type == ContractProtocol.RPS_GAME_TYPE
-	_add_heading(
-		card,
-		(
-			"%s - %s"
-			% [
-				ContractProtocol.game_type_label(game_type),
-				ContractProtocol.game_status_label(status),
-			]
-		),
-	)
-	var players: Array = game.get("players", [])
-	if players.is_empty():
-		_add_label(card, "No players have joined yet.", COLOR_MUTED)
-	else:
-		for player_value: Variant in players:
-			if typeof(player_value) != TYPE_DICTIONARY:
-				continue
-			var player: Dictionary = player_value
-			var player_id := str(player.get("participant_id", ""))
-			var player_text := _profile_label(player_id, me)
-			if is_rps:
-				var player_status := _player_status(player, game, me)
-				if player_status != "":
-					player_text += " - %s" % player_status
-			var label := _add_label(card, player_text, COLOR_INK)
-			label.name = "Player_%s" % player_id
-
-	if not is_rps:
-		_add_label(card, "This client does not support game type %s." % game_type, COLOR_MUTED)
-		if app.notice != "":
-			_add_notice(card, app.notice, true)
+	if app.bundled_profiles.is_empty():
+		_add_label(card, "No bundled profiles are available.", COLOR_MUTED)
 		return
-
-	match status:
-		"open":
-			_render_open_game(card, game, is_organizer, is_closed)
-		"active":
-			_render_active_game(card, game, is_organizer)
-		"completed":
-			_render_terminal_game(card, is_organizer, is_closed, "All choices revealed.")
-		"cancelled":
-			_render_terminal_game(card, is_organizer, is_closed, "Game cancelled.")
-		_:
-			_add_label(card, "This game state is not supported by this client.", COLOR_MUTED)
-
-	if app.notice != "":
-		_add_notice(card, app.notice, true)
-
-
-func _render_open_game(
-	card: VBoxContainer, game: Dictionary, is_organizer: bool, is_closed: bool
-) -> void:
-	if is_closed:
-		_add_label(card, "This table is closed.", COLOR_MUTED)
-		return
-	var you_role := str(game.get("you", {}).get("role", "observer"))
-	if you_role == "observer":
-		_add_button(card, "Join as player", _on_join_game_pressed, true, app.busy, "JoinGameButton")
-	if is_organizer:
-		_add_button(card, "Start game", _on_start_game_pressed, true, app.busy, "StartGameButton")
-		if you_role == "observer":
-			_add_label(
-				card,
-				(
-					"At least two players are needed. You can join as a player or "
-					+ "start the game when everyone has joined."
-				),
-				COLOR_MUTED,
-			)
-		else:
-			_add_label(
-				card, "At least two players are needed before the game can start.", COLOR_MUTED
-			)
-	elif you_role == "observer":
-		_add_label(
-			card, "Join as a player, or wait for the organizer to start the game.", COLOR_MUTED
-		)
-	else:
-		_add_label(card, "Waiting for the organizer to start the game.", COLOR_MUTED)
-
-
-func _render_active_game(card: VBoxContainer, game: Dictionary, is_organizer: bool) -> void:
-	var you_role := str(game.get("you", {}).get("role", "observer"))
-	if you_role == "player":
-		var self_player := app.self_player()
-		if not self_player.is_empty() and not bool(self_player.get("submitted", false)):
-			_add_label(card, "Choose your move:", COLOR_MUTED)
-			var choices := HBoxContainer.new()
-			choices.name = "Choices"
-			choices.add_theme_constant_override("separation", 8)
-			card.add_child(choices)
-			var labels := {"rock": "Rock", "paper": "Paper", "scissors": "Scissors"}
-			for choice: String in ContractProtocol.RPS_CHOICES:
-				var button := Button.new()
-				button.name = "Choice%s" % labels[choice]
-				button.text = labels[choice]
-				button.disabled = app.busy
-				button.custom_minimum_size = Vector2(0, 56)
-				button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				_style_button(button, false)
-				button.pressed.connect(_on_choose_pressed.bind(choice))
-				choices.add_child(button)
-		else:
-			_add_label(card, "Choice submitted. Waiting for the reveal.", COLOR_MUTED)
-	else:
+	for profile_value: Variant in app.bundled_profiles:
+		if typeof(profile_value) != TYPE_DICTIONARY:
+			continue
+		var profile: Dictionary = profile_value
+		var profile_id := str(profile.get("profile_id", ""))
+		_add_heading(card, str(profile.get("name", profile_id)))
+		_add_label(card, str(profile.get("description", "")), COLOR_MUTED, 13)
+		var template: Dictionary = profile.get("request_template", {})
 		_add_label(
 			card,
-			"You are observing this game. Choices stay private until the organizer reveals them.",
+			"%s: %s" % [str(template.get("title", "")), str(template.get("content", ""))],
 			COLOR_MUTED,
+			13
 		)
-	if is_organizer:
-		_add_label(
+		var stored_choice := bool(_profile_host_choice.get(profile_id, false))
+		var state := HostProfileToolkit.host_participation_state(profile, stored_choice)
+		var host_toggle := CheckBox.new()
+		host_toggle.name = "ProfileHostParticipation_%s" % profile_id
+		host_toggle.text = "Participate as a recipient"
+		host_toggle.button_pressed = bool(state.checked)
+		host_toggle.disabled = bool(state.disabled)
+		host_toggle.custom_minimum_size = Vector2(0, 48)
+		card.add_child(host_toggle)
+		var explanation := str(state.explanation)
+		if explanation != "":
+			var explanation_label := _add_label(card, explanation, COLOR_MUTED, 13)
+			explanation_label.name = "ProfileHostParticipationExplanation_%s" % profile_id
+		var ordinary_ids := _ordinary_member_ids()
+		var selection: Dictionary = _profile_recipient_selection.get(profile_id, {})
+		for member_id: String in ordinary_ids:
+			var recipient_toggle := CheckBox.new()
+			recipient_toggle.name = "ProfileRecipient_%s_%s" % [profile_id, member_id]
+			recipient_toggle.text = _profile_label(member_id, app.self_participant_id())
+			recipient_toggle.button_pressed = bool(selection.get(member_id, true))
+			recipient_toggle.disabled = app.busy
+			recipient_toggle.custom_minimum_size = Vector2(0, 48)
+			card.add_child(recipient_toggle)
+		var minimum_label := _add_label(
 			card,
-			"Reveal only after every player has submitted. Choices appear for all members at once.",
+			"Requires at least %d explicit recipients." % int(profile.get("minimum_recipients", 1)),
 			COLOR_MUTED,
+			13
 		)
-		_add_button(
-			card, "Reveal choices", _on_reveal_game_pressed, true, app.busy, "RevealGameButton"
-		)
-	else:
-		_add_label(card, "Waiting for the organizer to reveal the choices.", COLOR_MUTED)
-
-
-func _render_terminal_game(
-	card: VBoxContainer, is_organizer: bool, is_closed: bool, message: String
-) -> void:
-	_add_label(card, message, COLOR_INK)
-	if is_closed:
-		_add_label(card, "This table is closed.", COLOR_MUTED)
-	elif is_organizer:
-		_add_label(card, "Start another game at this table.", COLOR_MUTED)
-		_add_game_buttons(card, "Play", "CreateGameButton")
-	else:
-		_add_label(card, "Waiting for the organizer to start another game.", COLOR_MUTED)
-
-
-func _add_game_buttons(card: VBoxContainer, verb: String, button_name: String) -> void:
-	var supported := app.supported_game_types()
-	if supported.is_empty():
-		_add_label(card, "The server does not advertise a supported game.", COLOR_MUTED)
-		return
-	for game_type: Variant in supported:
-		var label := "%s %s" % [verb, ContractProtocol.game_type_label(str(game_type))]
+		minimum_label.name = "ProfileMinimum_%s" % profile_id
+		var compose_label := "Create request from %s" % str(profile.get("name", profile_id))
 		_add_button(
 			card,
-			label,
-			_on_create_game_pressed.bind(str(game_type)),
+			compose_label,
+			_on_compose_profile_pressed.bind(profile),
 			true,
 			app.busy,
-			button_name,
+			"ComposeProfile_%s" % profile_id
 		)
 
 
-func _player_status(player: Dictionary, game: Dictionary, me: String) -> String:
-	var player_id := str(player.get("participant_id", ""))
-	var is_self := player_id == me
-	var submitted := bool(player.get("submitted", false))
-	var choice: Variant = player.get("choice")
-	var has_choice: bool = typeof(choice) == TYPE_STRING and choice != ""
-	var status := ""
-	match str(game.get("status", "")):
-		"open":
-			status = "Joined"
-		"active":
-			if is_self:
-				if has_choice:
-					status = ContractProtocol.choice_label(choice)
-				elif submitted:
-					status = "Choice submitted"
+func _render_manual_composition() -> void:
+	var card := _add_card()
+	card.name = "ManualComposeCard"
+	_add_heading(card, "Compose a manual request")
+	var title_input := LineEdit.new()
+	title_input.name = "ManualRequestTitleInput"
+	title_input.text = str(_manual_draft.get("title", ""))
+	title_input.placeholder_text = "Title"
+	title_input.max_length = ContractValidate.REQUEST_TITLE_MAX_LENGTH
+	title_input.custom_minimum_size = Vector2(0, 48)
+	title_input.add_theme_font_size_override("font_size", 16)
+	card.add_child(title_input)
+	var content_input := LineEdit.new()
+	content_input.name = "ManualRequestContentInput"
+	content_input.text = str(_manual_draft.get("content", ""))
+	content_input.placeholder_text = "Prompt or description"
+	content_input.max_length = ContractValidate.REQUEST_CONTENT_MAX_LENGTH
+	content_input.custom_minimum_size = Vector2(0, 48)
+	content_input.add_theme_font_size_override("font_size", 16)
+	card.add_child(content_input)
+
+	var visibility_select := OptionButton.new()
+	visibility_select.name = "ManualVisibilitySelect"
+	visibility_select.custom_minimum_size = Vector2(0, 48)
+	visibility_select.add_theme_font_size_override("font_size", 16)
+	for index: int in ContractProtocol.RESPONSE_VISIBILITIES.size():
+		var visibility: String = ContractProtocol.RESPONSE_VISIBILITIES[index]
+		visibility_select.add_item(ContractProtocol.response_visibility_label(visibility))
+		visibility_select.set_item_metadata(index, visibility)
+		if visibility == str(_manual_draft.get("visibility", "hidden_until_reveal")):
+			visibility_select.select(index)
+	card.add_child(visibility_select)
+
+	_add_heading(card, "Fields")
+	var fields: Array = _manual_draft.get("fields", [])
+	for field_index: int in fields.size():
+		_render_manual_field_editor(card, field_index, fields[field_index])
+	var add_buttons := HBoxContainer.new()
+	add_buttons.add_theme_constant_override("separation", 8)
+	card.add_child(add_buttons)
+	var add_choice := Button.new()
+	add_choice.name = "AddSingleChoiceFieldButton"
+	add_choice.text = "Add single choice"
+	add_choice.custom_minimum_size = Vector2(0, 48)
+	add_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(add_choice, false)
+	add_choice.pressed.connect(_on_add_field_pressed.bind("single_choice"))
+	add_buttons.add_child(add_choice)
+	var add_text := Button.new()
+	add_text.name = "AddFreeTextFieldButton"
+	add_text.text = "Add free text"
+	add_text.custom_minimum_size = Vector2(0, 48)
+	add_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_button(add_text, false)
+	add_text.pressed.connect(_on_add_field_pressed.bind("free_text"))
+	add_buttons.add_child(add_text)
+
+	_add_heading(card, "Recipients")
+	var ordinary_ids := _ordinary_member_ids()
+	var manual_selection: Dictionary = _manual_draft.get("recipient_selection", {})
+	for member_id: String in ordinary_ids:
+		var toggle := CheckBox.new()
+		toggle.name = "ManualRecipient_%s" % member_id
+		toggle.text = _profile_label(member_id, app.self_participant_id())
+		toggle.button_pressed = bool(manual_selection.get(member_id, true))
+		toggle.disabled = app.busy
+		toggle.custom_minimum_size = Vector2(0, 48)
+		card.add_child(toggle)
+	var host_toggle := CheckBox.new()
+	host_toggle.name = "ManualHostParticipation"
+	host_toggle.text = "Participate as a recipient"
+	host_toggle.button_pressed = bool(_manual_draft.get("host_participates", false))
+	host_toggle.disabled = app.busy
+	host_toggle.custom_minimum_size = Vector2(0, 48)
+	card.add_child(host_toggle)
+
+	if _composition_error != "":
+		_add_notice(card, _composition_error, true, false, "ManualComposeError")
+	_add_button(
+		card,
+		"Create request",
+		_on_manual_create_pressed,
+		true,
+		app.busy,
+		"ManualCreateRequestButton"
+	)
+
+
+func _render_manual_field_editor(card: VBoxContainer, field_index: int, field: Dictionary) -> void:
+	var field_type := str(field.get("type", "free_text"))
+	var type_label := _add_label(
+		card,
+		"Field %d - %s" % [field_index + 1, ContractProtocol.field_type_label(field_type)],
+		COLOR_INK,
+		14
+	)
+	type_label.name = "ManualFieldType_%d" % field_index
+	var key_input := LineEdit.new()
+	key_input.name = "ManualFieldKey_%d" % field_index
+	key_input.text = str(field.get("key", ""))
+	key_input.placeholder_text = "Field key (a-z, 0-9, _)"
+	key_input.max_length = ContractValidate.FIELD_KEY_MAX_LENGTH
+	key_input.custom_minimum_size = Vector2(0, 48)
+	key_input.add_theme_font_size_override("font_size", 16)
+	card.add_child(key_input)
+	var label_input := LineEdit.new()
+	label_input.name = "ManualFieldLabel_%d" % field_index
+	label_input.text = str(field.get("label", ""))
+	label_input.placeholder_text = "Field label"
+	label_input.max_length = ContractValidate.FIELD_LABEL_MAX_LENGTH
+	label_input.custom_minimum_size = Vector2(0, 48)
+	label_input.add_theme_font_size_override("font_size", 16)
+	card.add_child(label_input)
+	if field_type == "single_choice":
+		var options: Array = field.get("options", [])
+		for option_index: int in options.size():
+			var option: Dictionary = options[option_index]
+			var option_row := HBoxContainer.new()
+			option_row.add_theme_constant_override("separation", 6)
+			card.add_child(option_row)
+			var value_input := LineEdit.new()
+			value_input.name = "ManualOptionValue_%d_%d" % [field_index, option_index]
+			value_input.text = str(option.get("value", ""))
+			value_input.placeholder_text = "Value"
+			value_input.max_length = ContractValidate.CHOICE_VALUE_MAX_LENGTH
+			value_input.custom_minimum_size = Vector2(0, 44)
+			value_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option_row.add_child(value_input)
+			var option_label_input := LineEdit.new()
+			option_label_input.name = "ManualOptionLabel_%d_%d" % [field_index, option_index]
+			option_label_input.text = str(option.get("label", ""))
+			option_label_input.placeholder_text = "Option label"
+			option_label_input.max_length = ContractValidate.FIELD_LABEL_MAX_LENGTH
+			option_label_input.custom_minimum_size = Vector2(0, 44)
+			option_label_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			option_row.add_child(option_label_input)
+			if options.size() > 2:
+				var remove_option := Button.new()
+				remove_option.name = "RemoveOption_%d_%d" % [field_index, option_index]
+				remove_option.text = "Remove"
+				remove_option.custom_minimum_size = Vector2(0, 44)
+				_style_button(remove_option, false)
+				remove_option.pressed.connect(
+					_on_remove_option_pressed.bind(field_index, option_index)
+				)
+				option_row.add_child(remove_option)
+		_add_button(
+			card,
+			"Add option",
+			_on_add_option_pressed.bind(field_index),
+			false,
+			app.busy,
+			"AddOption_%d" % field_index
+		)
+	else:
+		var max_input := LineEdit.new()
+		max_input.name = "ManualFieldMaxLength_%d" % field_index
+		max_input.text = str(int(field.get("max_length", 200)))
+		max_input.placeholder_text = "Maximum length"
+		max_input.custom_minimum_size = Vector2(0, 48)
+		max_input.add_theme_font_size_override("font_size", 16)
+		card.add_child(max_input)
+	_add_button(
+		card,
+		"Remove field",
+		_on_remove_field_pressed.bind(field_index),
+		false,
+		false,
+		"RemoveField_%d" % field_index
+	)
+
+
+func _capture_manual_form() -> void:
+	var title_input := find_child("ManualRequestTitleInput", true, false) as LineEdit
+	if title_input != null:
+		_manual_draft["title"] = title_input.text
+	var content_input := find_child("ManualRequestContentInput", true, false) as LineEdit
+	if content_input != null:
+		_manual_draft["content"] = content_input.text
+	var visibility_select := find_child("ManualVisibilitySelect", true, false) as OptionButton
+	if visibility_select != null and visibility_select.selected >= 0:
+		_manual_draft["visibility"] = str(
+			visibility_select.get_item_metadata(visibility_select.selected)
+		)
+	var host_toggle := find_child("ManualHostParticipation", true, false) as CheckBox
+	if host_toggle != null:
+		_manual_draft["host_participates"] = host_toggle.button_pressed
+	var selection: Dictionary = _manual_draft.get("recipient_selection", {})
+	for member_id: String in _ordinary_member_ids():
+		var toggle := find_child("ManualRecipient_%s" % member_id, true, false) as CheckBox
+		if toggle != null:
+			selection[member_id] = toggle.button_pressed
+	_manual_draft["recipient_selection"] = selection
+	var fields: Array = _manual_draft.get("fields", [])
+	for field_index: int in fields.size():
+		if typeof(fields[field_index]) != TYPE_DICTIONARY:
+			continue
+		var field: Dictionary = fields[field_index]
+		var key_input := find_child("ManualFieldKey_%d" % field_index, true, false) as LineEdit
+		if key_input != null:
+			field["key"] = key_input.text
+		var label_input := find_child("ManualFieldLabel_%d" % field_index, true, false) as LineEdit
+		if label_input != null:
+			field["label"] = label_input.text
+		if str(field.get("type", "")) == "single_choice":
+			var options: Array = field.get("options", [])
+			for option_index: int in options.size():
+				if typeof(options[option_index]) != TYPE_DICTIONARY:
+					continue
+				var option: Dictionary = options[option_index]
+				var value_input := (
+					find_child("ManualOptionValue_%d_%d" % [field_index, option_index], true, false)
+					as LineEdit
+				)
+				if value_input != null:
+					option["value"] = value_input.text
+				var option_label_input := (
+					find_child("ManualOptionLabel_%d_%d" % [field_index, option_index], true, false)
+					as LineEdit
+				)
+				if option_label_input != null:
+					option["label"] = option_label_input.text
+				options[option_index] = option
+			field["options"] = options
+		else:
+			var max_input := (
+				find_child("ManualFieldMaxLength_%d" % field_index, true, false) as LineEdit
+			)
+			if max_input != null:
+				var trimmed := max_input.text.strip_edges()
+				if trimmed.is_valid_int():
+					field["max_length"] = int(trimmed)
 				else:
-					status = "Choosing..."
-			else:
-				status = "Ready" if submitted else "Choosing..."
-		"completed":
-			status = ContractProtocol.choice_label(choice) if has_choice else "No choice"
-		"cancelled":
-			if is_self and has_choice:
-				status = ContractProtocol.choice_label(choice)
-			else:
-				status = "Submitted" if submitted else "Not submitted"
-	return status
+					field["max_length"] = 0
+		fields[field_index] = field
+	_manual_draft["fields"] = fields
+
+
+func _manual_payload() -> Dictionary:
+	var fields: Array = []
+	for field_value: Variant in _manual_draft.get("fields", []):
+		if typeof(field_value) != TYPE_DICTIONARY:
+			continue
+		var field: Dictionary = field_value
+		if str(field.get("type", "")) == "single_choice":
+			var options: Array = []
+			for option_value: Variant in field.get("options", []):
+				if typeof(option_value) == TYPE_DICTIONARY:
+					(
+						options
+						. append(
+							{
+								"value": str(option_value.get("value", "")),
+								"label": str(option_value.get("label", "")),
+							}
+						)
+					)
+			(
+				fields
+				. append(
+					{
+						"type": "single_choice",
+						"key": str(field.get("key", "")),
+						"label": str(field.get("label", "")),
+						"options": options,
+					}
+				)
+			)
+		else:
+			(
+				fields
+				. append(
+					{
+						"type": "free_text",
+						"key": str(field.get("key", "")),
+						"label": str(field.get("label", "")),
+						"max_length": int(field.get("max_length", 0)),
+					}
+				)
+			)
+	var recipients: Array = []
+	var selection: Dictionary = _manual_draft.get("recipient_selection", {})
+	var host_participates := bool(_manual_draft.get("host_participates", false))
+	var host_id := str(app.table.get("host_id", ""))
+	for member_value: Variant in app.table.get("members", []):
+		if typeof(member_value) != TYPE_DICTIONARY:
+			continue
+		var participant_id := str(member_value.get("participant_id", ""))
+		if participant_id == host_id:
+			if host_participates:
+				recipients.append(participant_id)
+		elif bool(selection.get(participant_id, false)):
+			recipients.append(participant_id)
+	return {
+		"title": str(_manual_draft.get("title", "")),
+		"content": str(_manual_draft.get("content", "")),
+		"fields": fields,
+		"recipients": recipients,
+		"response_visibility": str(_manual_draft.get("visibility", "hidden_until_reveal")),
+	}
 
 
 func _profile_label(participant_id: String, me: String) -> String:
@@ -843,16 +1299,6 @@ func _on_open_table_pressed(table_id: String) -> void:
 	await app.open_table(table_id)
 
 
-func _on_join_pressed() -> void:
-	var input := _content.find_child("InviteInput", true, false) as LineEdit
-	if input != null:
-		await app.enter_invite_code(input.text)
-
-
-func _on_invite_submitted(text: String) -> void:
-	await app.enter_invite_code(text)
-
-
 func _on_navigate_home_pressed() -> void:
 	await app.navigate_home()
 
@@ -896,21 +1342,155 @@ func _on_copy_invite_pressed(url: String) -> void:
 	DisplayServer.clipboard_set(url)
 
 
-func _on_create_game_pressed(game_type: String) -> void:
-	await app.create_game(game_type)
+func _on_select_request_pressed(request_id: String) -> void:
+	await app.select_request(request_id)
 
 
-func _on_join_game_pressed() -> void:
-	await app.join_game()
+func _on_submit_response_pressed() -> void:
+	if app.request.is_empty():
+		return
+	var content := {}
+	var fields: Array = app.request.get("fields", [])
+	for field_value: Variant in fields:
+		if typeof(field_value) != TYPE_DICTIONARY:
+			continue
+		var field: Dictionary = field_value
+		var key := str(field.get("key", ""))
+		var field_type := str(field.get("type", ""))
+		match field_type:
+			"single_choice":
+				var control := find_child("RequestField_%s" % key, true, false) as OptionButton
+				if control != null and control.selected >= 0:
+					content[key] = str(control.get_item_metadata(control.selected))
+			"free_text":
+				var control := find_child("RequestField_%s" % key, true, false) as LineEdit
+				if control != null:
+					content[key] = control.text
+	await app.submit_response(content)
 
 
-func _on_start_game_pressed() -> void:
-	await app.start_game()
+func _on_close_request_pressed() -> void:
+	await app.close_request()
 
 
-func _on_reveal_game_pressed() -> void:
-	await app.reveal_game()
+func _on_reveal_request_pressed() -> void:
+	await app.reveal_request()
 
 
-func _on_choose_pressed(choice: String) -> void:
-	await app.choose(choice)
+func _on_cancel_request_pressed() -> void:
+	await app.cancel_request()
+
+
+func _on_add_field_pressed(field_type: String) -> void:
+	_capture_manual_form()
+	_manual_field_serial += 1
+	var label_text := "Field %d" % _manual_field_serial
+	var key := "field_%d" % _manual_field_serial
+	var field := {
+		"type": field_type,
+		"key": key,
+		"label": label_text,
+	}
+	if field_type == "single_choice":
+		field["options"] = [
+			{"value": "option_a", "label": "Option A"},
+			{"value": "option_b", "label": "Option B"},
+		]
+	else:
+		field["max_length"] = 200
+	var fields: Array = _manual_draft.get("fields", [])
+	fields.append(field)
+	_manual_draft["fields"] = fields
+	_composition_error = ""
+	render()
+
+
+func _on_remove_field_pressed(field_index: int) -> void:
+	_capture_manual_form()
+	var fields: Array = _manual_draft.get("fields", [])
+	if field_index >= 0 and field_index < fields.size():
+		fields.remove_at(field_index)
+	_manual_draft["fields"] = fields
+	_composition_error = ""
+	render()
+
+
+func _on_add_option_pressed(field_index: int) -> void:
+	_capture_manual_form()
+	var fields: Array = _manual_draft.get("fields", [])
+	if field_index < 0 or field_index >= fields.size():
+		return
+	var field: Dictionary = fields[field_index]
+	var options: Array = field.get("options", [])
+	var option_index := options.size() + 1
+	(
+		options
+		. append(
+			{
+				"value": "option_%d" % option_index,
+				"label": "Option %d" % option_index,
+			}
+		)
+	)
+	field["options"] = options
+	fields[field_index] = field
+	_manual_draft["fields"] = fields
+	render()
+
+
+func _on_remove_option_pressed(field_index: int, option_index: int) -> void:
+	_capture_manual_form()
+	var fields: Array = _manual_draft.get("fields", [])
+	if field_index < 0 or field_index >= fields.size():
+		return
+	var field: Dictionary = fields[field_index]
+	var options: Array = field.get("options", [])
+	if option_index >= 0 and option_index < options.size():
+		options.remove_at(option_index)
+	field["options"] = options
+	fields[field_index] = field
+	_manual_draft["fields"] = fields
+	render()
+
+
+func _on_manual_create_pressed() -> void:
+	_capture_manual_form()
+	var payload := _manual_payload()
+	if (payload.get("fields", []) as Array).is_empty():
+		_composition_error = "Add at least one field before creating a request."
+		render()
+		return
+	if (payload.get("recipients", []) as Array).is_empty():
+		_composition_error = "Select at least one recipient."
+		render()
+		return
+	_composition_error = ""
+	await app.compose_manual_request(payload)
+
+
+func _on_compose_profile_pressed(profile: Dictionary) -> void:
+	if typeof(profile) != TYPE_DICTIONARY:
+		return
+	var profile_id := str(profile.get("profile_id", ""))
+	var selection: Dictionary = _profile_recipient_selection.get(profile_id, {})
+	var selected_ids: Array = []
+	for member_id: String in _ordinary_member_ids():
+		var toggle := (
+			find_child("ProfileRecipient_%s_%s" % [profile_id, member_id], true, false) as CheckBox
+		)
+		var selected := (
+			toggle.button_pressed if toggle != null else bool(selection.get(member_id, true))
+		)
+		selection[member_id] = selected
+		if selected:
+			selected_ids.append(member_id)
+	_profile_recipient_selection[profile_id] = selection
+	var host_toggle := (
+		find_child("ProfileHostParticipation_%s" % profile_id, true, false) as CheckBox
+	)
+	if host_toggle != null and not host_toggle.disabled:
+		_profile_host_choice[profile_id] = host_toggle.button_pressed
+	var state := HostProfileToolkit.host_participation_state(
+		profile, bool(_profile_host_choice.get(profile_id, false))
+	)
+	await app.compose_from_profile(profile_id, selected_ids, bool(state.checked))
