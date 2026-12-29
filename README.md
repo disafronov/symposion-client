@@ -233,10 +233,11 @@ example `uvx --from gdtoolkit==4.5.0 gdlint`).
 The repository inherits the shared semantic-docker workflow
 (`.github/workflows/docker.yml`), which builds and publishes
 `ghcr.io/disafronov/symposion-client` for `linux/amd64` and `linux/arm64`.
-The builder stage uses the pinned Godot CI image (`linux/amd64`) to export the
-Web build, then the runtime stage serves the static export with the unprivileged
-nginx image. The export and nginx containers remain separate from the
-authoritative server image.
+The `web-template` stage rebuilds a minimal Godot 4.7.2 Web export template
+from pinned source, the export stage uses the pinned Godot CI image
+(`linux/amd64`) with that template to export the Web build, and the runtime
+stage serves the static export with the unprivileged nginx image. The export
+and nginx containers remain separate from the authoritative server image.
 
 Manual build and run:
 
@@ -250,6 +251,56 @@ docker run --rm -p 8080:8080 \
 The image serves static assets with security headers, a content security policy
 sized for the Godot Web shell (including WebAssembly and the JavaScriptBridge
 eval path), cache-revalidation headers and no-store runtime configuration.
+
+### Web export template
+
+The stock Godot 4.7.2 Web release template exports `index.wasm` at
+39,514,754 bytes raw and 10,084,297 bytes compressed with `gzip -9`. The
+`web-template` stage in `Dockerfile` builds a minimal replacement so the
+downloaded WebAssembly is smaller without changing client behavior:
+
+- source: Godot tag `4.7.2-stable` (commit
+  `ed1daf0bf001b61586d9930840f2f1394096c079`), with submodules pinned by that
+  tree, built with Emscripten `4.0.11` (`emscripten/emsdk` image pinned by
+  digest) and SCons `4.11.1`;
+- build profile: `target=template_release`, `production=yes` (thin LTO),
+  `threads=no`, matching `variant/thread_support=false` and
+  `variant/extensions_support=false` in `export_presets.cfg`;
+- disabled engine features: 3D, 2D/3D physics, 2D/3D navigation and XR;
+- modules: `modules_enabled_by_default=no` with only `gdscript`, `freetype`,
+  `text_server_adv`, `svg` and `regex` enabled, plus `graphite=no` and
+  `minizip=no`. Brotli stays enabled because the default theme font is embedded
+  as WOFF2; the Web audio driver and worklets remain in place, while unused
+  audio codecs and other engine modules (3D physics, navigation, networking,
+  extra image codecs, etc.) are excluded. The Web platform keeps its browser
+  fetch HTTP client, so the `mbedtls` module is not needed;
+- unchanged options: `optimize=size` (Web platform default), `wasm_simd=yes`,
+  JavaScript eval support for `WebBrowserBridge` and single-threaded export.
+
+The template replaces the stock `web_nothreads_release.zip` in the export
+stage. Measured with `make build check-export`:
+
+| Artifact | Stock template | Minimal template | Reduction |
+| --- | ---: | ---: | ---: |
+| `index.wasm` raw | 39,514,754 B | 25,271,247 B | 36.0% |
+| `index.wasm` gzip -9 | 10,084,297 B | 6,330,406 B | 37.2% |
+
+The `web-template` stage in `Dockerfile` is the authoritative build recipe.
+Rebuild the template with the existing Docker build (a cold build compiles
+Godot from source, about 40 minutes on 4 vCPUs; image layer caching reuses it
+when the stage inputs are unchanged):
+
+```sh
+docker build --target web-template -t symposion-web-template .
+docker create --name symposion-template symposion-web-template
+docker cp symposion-template:/out/web_nothreads_release.zip \
+  builds/web_nothreads_release.zip
+docker rm symposion-template
+```
+
+To export with a locally built template, place `web_nothreads_release.zip` in
+`${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/4.7.2.stable/`
+and run `make build check-export`.
 
 ## Tests
 
