@@ -14,7 +14,7 @@ ENV EM_CONFIG=/emsdk/.emscripten
 
 WORKDIR /godot
 
-RUN python3 -m pip install --no-cache-dir --break-system-packages "scons==${SCONS_VERSION}"
+RUN python3 -m pip install --no-cache-dir "scons==${SCONS_VERSION}"
 
 RUN git clone --depth 1 --branch "${GODOT_TAG}" --recurse-submodules --shallow-submodules \
         https://github.com/godotengine/godot.git . \
