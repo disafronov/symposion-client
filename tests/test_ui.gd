@@ -34,9 +34,6 @@ func _ui_env(
 	bridge.qr_url = _png_data_url()
 	var config := {
 		"serverUrl": "https://server.test",
-		"publicUrl": "https://client.test",
-		"wireVersion": 1,
-		"telegramAuthPath": "/api/v1/auth/telegram",
 	}
 	config.merge(config_override, true)
 	bridge.set_config(config)
@@ -327,7 +324,7 @@ func test_ui_auth_fatal_and_join_error_screens() -> void:
 		"auth retry message"
 	)
 
-	var fatal_env := _ui_env("/", "init-alice", "pt-alice", "Alice", {"wireVersion": "nope"})
+	var fatal_env := _ui_env("/", "init-alice", "pt-alice", "Alice", {"serverUrl": 42})
 	var fatal_app: SymposionApp = fatal_env.app
 	var fatal_ui: ClientUI = fatal_env.ui
 	await fatal_app.start()
