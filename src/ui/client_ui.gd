@@ -29,6 +29,7 @@ var _content: VBoxContainer
 var _built := false
 var _invite_expanded := false
 var _invite_table_id := ""
+var _confirm_close_table_id := ""
 
 
 func bind(p_app: SymposionApp, p_qr_provider: QrProvider) -> void:
@@ -56,6 +57,8 @@ func render() -> void:
 		_content.remove_child(child)
 		child.queue_free()
 	_who_label.text = _who_text()
+	if app.screen_kind != "table":
+		_confirm_close_table_id = ""
 	match app.screen_kind:
 		"loading":
 			_render_loading()
@@ -256,6 +259,58 @@ func _render_table() -> void:
 		_render_invite_card()
 
 	_render_game_card(game, me, is_organizer, is_closed)
+	_render_table_actions(table, is_organizer, is_closed)
+
+
+## Renders distinct membership actions: non-organizers leave, organizers close.
+func _render_table_actions(table: Dictionary, is_organizer: bool, is_closed: bool) -> void:
+	var table_id := str(table.get("table_id", ""))
+	if is_closed:
+		_confirm_close_table_id = ""
+		return
+	var card := _add_card()
+	_add_heading(card, "Table actions")
+	if is_organizer:
+		if _confirm_close_table_id == table_id:
+			_add_notice(
+				card,
+				(
+					"Closing the table is final. Invitations are revoked and any open or "
+					+ "active game is cancelled. This cannot be undone."
+				),
+				true,
+			)
+			_add_button(
+				card,
+				"Confirm close table",
+				_on_confirm_close_pressed,
+				true,
+				app.busy,
+				"ConfirmCloseTableButton",
+			)
+			_add_button(
+				card,
+				"Cancel",
+				_on_cancel_close_pressed,
+				false,
+				false,
+				"CancelCloseTableButton",
+			)
+		else:
+			_add_label(
+				card, "Close the table when everyone is done. Closing is final.", COLOR_MUTED
+			)
+			_add_button(
+				card,
+				"Close table",
+				_on_close_table_pressed,
+				false,
+				app.busy,
+				"CloseTableButton",
+			)
+		return
+	_add_label(card, "Leave this table and return to the home screen.", COLOR_MUTED)
+	_add_button(card, "Leave table", _on_leave_table_pressed, false, app.busy, "LeaveTableButton")
 
 
 func _render_invite_card() -> void:
@@ -331,6 +386,8 @@ func _render_game_card(game: Dictionary, me: String, is_organizer: bool, is_clos
 			_add_game_buttons(card, "Start", "CreateGameButton")
 		else:
 			_add_label(card, "Waiting for the organizer to choose a game.", COLOR_MUTED)
+		if app.notice != "":
+			_add_notice(card, app.notice, true)
 		return
 
 	var game_type := str(game.get("game_type", ""))
@@ -676,6 +733,26 @@ func _on_navigate_home_pressed() -> void:
 
 func _on_toggle_invite_pressed() -> void:
 	_invite_expanded = not _invite_expanded
+	render()
+
+
+func _on_leave_table_pressed() -> void:
+	await app.leave_table()
+
+
+func _on_close_table_pressed() -> void:
+	_confirm_close_table_id = str(app.table.get("table_id", ""))
+	render()
+
+
+func _on_confirm_close_pressed() -> void:
+	_confirm_close_table_id = ""
+	await app.close_table()
+	render()
+
+
+func _on_cancel_close_pressed() -> void:
+	_confirm_close_table_id = ""
 	render()
 
 

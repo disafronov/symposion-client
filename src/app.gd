@@ -51,9 +51,7 @@ func _init(
 	if p_auth_channel != null:
 		auth_channel = p_auth_channel
 	else:
-		auth_channel = TelegramIntegration.new(
-			bridge, transport, effective_server_url
-		)
+		auth_channel = TelegramIntegration.new(bridge, transport, effective_server_url)
 
 
 func start() -> void:
@@ -189,6 +187,73 @@ func enter_invite_code(input: String) -> void:
 func navigate_home() -> void:
 	bridge.push_path("/")
 	await resolve_route()
+
+
+## Leaves the table as a non-organizer member and navigates home only on success.
+func leave_table() -> void:
+	if busy or table.is_empty() or _is_organizer() or str(table.get("status", "")) != "open":
+		return
+	var participant_id := self_participant_id()
+	if participant_id == "":
+		return
+	busy = true
+	notice = ""
+	emit_signal("changed")
+	var table_id := str(table.get("table_id", ""))
+	var result: ContractResult = await client.remove_member(table_id, participant_id)
+	busy = false
+	if not result.ok:
+		if _handle_unauthorized(result):
+			return
+		if result.status == 409:
+			await _refresh_table_quietly(table_id)
+		notice = _error_message(result)
+		emit_signal("changed")
+		return
+	if not table.is_empty() and str(table.get("table_id", "")) != table_id:
+		return
+	table = {}
+	game = {}
+	invitation_token = ""
+	notice = ""
+	poll_error = ""
+	await navigate_home()
+
+
+## Closes the table as the organizer and refreshes the server-cancelled game state.
+func close_table() -> void:
+	if busy or table.is_empty() or not _is_organizer():
+		return
+	busy = true
+	notice = ""
+	emit_signal("changed")
+	var table_id := str(table.get("table_id", ""))
+	var result: ContractResult = await client.close_table(table_id)
+	busy = false
+	if not result.ok:
+		if _handle_unauthorized(result):
+			return
+		if result.status == 409:
+			await _refresh_table_quietly(table_id)
+		notice = _error_message(result)
+		emit_signal("changed")
+		return
+	if table.is_empty() or str(table.get("table_id", "")) != table_id:
+		return
+	table = result.data
+	invitation_token = ""
+	var game_result: ContractResult = await _fetch_visible_game(table, {})
+	if not game_result.ok:
+		if _handle_unauthorized(game_result):
+			return
+		game = {}
+		notice = _error_message(game_result)
+		emit_signal("changed")
+		return
+	game = game_result.data
+	notice = ""
+	poll_error = ""
+	emit_signal("changed")
 
 
 func create_invitation() -> void:
@@ -383,9 +448,7 @@ func _error_message(result: ContractResult) -> String:
 func invite_url() -> String:
 	if invitation_token == "":
 		return ""
-	return ClientConfig.build_invite_url(
-		bridge.origin(), invitation_token, config.telegram_app_url
-	)
+	return ClientConfig.build_invite_url(bridge.origin(), invitation_token, config.telegram_app_url)
 
 
 func self_participant_id() -> String:
@@ -436,7 +499,9 @@ func _boot() -> void:
 		_set_fatal("Cannot reach the server", _error_message(protocol_result))
 		return
 	protocol_info = protocol_result.data
-	var compatibility := ContractProtocol.check_protocol(protocol_info, ContractProtocol.WIRE_VERSION)
+	var compatibility := ContractProtocol.check_protocol(
+		protocol_info, ContractProtocol.WIRE_VERSION
+	)
 	if not compatibility.compatible:
 		_set_fatal("Incompatible server protocol", str(compatibility.message))
 		return

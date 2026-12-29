@@ -94,6 +94,8 @@ func request_json(
 			)
 		_close_table(table)
 		return ContractResult.success(200, _table_view(table))
+	if route.size() == 4 and route[2] == "members" and method == "DELETE":
+		return _remove_member(table, user_id, str(route[3]))
 	if route.size() == 3 and route[2] == "invitations":
 		if not _is_member(table, user_id):
 			return _failure(403, "not_a_member", "Requester is not a member of this table.")
@@ -305,6 +307,69 @@ func _close_table(table: Dictionary) -> void:
 	for game: Dictionary in table.games:
 		if game.status == "open" or game.status == "active":
 			game.status = "cancelled"
+
+
+func _remove_member(table: Dictionary, requester_id: String, target_id: String) -> ContractResult:
+	var error := _member_removal_error(table, requester_id, target_id)
+	if not error.is_empty():
+		return _failure(
+			int(error.get("status", 400)),
+			str(error.get("code", "invalid_request")),
+			str(error.get("message", "")),
+			str(error.get("reason", "")),
+		)
+	table.member_ids.erase(target_id)
+	for game: Dictionary in table.games:
+		if game.status == "open" and game.player_ids.has(target_id):
+			game.player_ids.erase(target_id)
+			game.choices.erase(target_id)
+	return ContractResult.success(204, {})
+
+
+func _member_removal_error(
+	table: Dictionary, requester_id: String, target_id: String
+) -> Dictionary:
+	var is_organizer: bool = table.organizer_id == requester_id
+	var error := {}
+	if not _is_member(table, requester_id):
+		error = {
+			"status": 403,
+			"code": "not_a_member",
+			"message": "Requester is not a member of this table.",
+		}
+	elif requester_id != target_id and not is_organizer:
+		error = {
+			"status": 403,
+			"code": "not_organizer",
+			"message": "Only the table organizer may perform this operation.",
+		}
+	elif requester_id == target_id and is_organizer:
+		error = {
+			"status": 409,
+			"code": "conflict",
+			"message": "The organizer must close the table instead of leaving.",
+			"reason": "organizer_must_close",
+		}
+	elif table.status == "closed":
+		error = {
+			"status": 409,
+			"code": "conflict",
+			"message": "The table is closed.",
+			"reason": "table_closed",
+		}
+	elif not table.member_ids.has(target_id):
+		error = {"status": 404, "code": "not_found", "message": "No matching resource was found."}
+	else:
+		for game: Dictionary in table.games:
+			if game.status == "active" and game.player_ids.has(target_id):
+				error = {
+					"status": 409,
+					"code": "conflict",
+					"message": "The member is playing an active game.",
+					"reason": "active_game_member",
+				}
+				break
+	return error
 
 
 func _create_invitation(table: Dictionary) -> Dictionary:

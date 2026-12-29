@@ -21,9 +21,7 @@ func request_json(
 		headers.append("Content-Type: application/json")
 	if token != "":
 		headers.append("Authorization: Bearer %s" % token)
-	var method_code := HTTPClient.METHOD_GET
-	if method == "POST":
-		method_code = HTTPClient.METHOD_POST
+	var method_code := _method_code(method)
 	var body_text := ""
 	if body != null:
 		body_text = JSON.stringify(body)
@@ -35,7 +33,22 @@ func request_json(
 		return ContractResult.failure(0, "network_error", "Unable to reach the Symposion server.")
 	var response_code := int(completed[1])
 	var response_body: PackedByteArray = completed[3]
-	var text := response_body.get_string_from_utf8()
+	return _result_from_response(response_code, response_body.get_string_from_utf8())
+
+
+## Maps a contract HTTP method name to the Godot HTTPClient method code.
+static func _method_code(method: String) -> int:
+	match method:
+		"POST":
+			return HTTPClient.METHOD_POST
+		"DELETE":
+			return HTTPClient.METHOD_DELETE
+		_:
+			return HTTPClient.METHOD_GET
+
+
+## Parses a response payload into a contract result, supporting empty 204 replies.
+static func _result_from_response(response_code: int, text: String) -> ContractResult:
 	var parsed: Variant = null
 	if text.strip_edges() != "":
 		var json := JSON.new()
@@ -43,6 +56,8 @@ func request_json(
 			parsed = json.data
 	if response_code < 200 or response_code >= 300:
 		return _failure_from_envelope(response_code, parsed)
+	if response_code == 204:
+		return ContractResult.success(response_code, {})
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return ContractResult.failure(
 			response_code, "invalid_response", "The server returned an invalid response."
