@@ -40,7 +40,11 @@ var notice := ""
 var poll_error := ""
 var invite_value := ""
 var busy := false
+var my_tables: Array = []
+var my_tables_loading := false
+var my_tables_error := ""
 
+var _my_tables_request := 0
 var _polling := false
 var _launch_invite_token := ""
 var _launch_invite_public_id := ""
@@ -108,7 +112,7 @@ func resolve_route() -> void:
 		if _launch_invite_token != "":
 			await _join_table(_launch_invite_token, _launch_invite_public_id, true)
 			return
-		_set_screen("home", "", "")
+		await _show_home()
 		return
 	_clear_launch_invite()
 	match route_name:
@@ -118,6 +122,52 @@ func resolve_route() -> void:
 			await _load_table(str(route.get("id", "")))
 		_:
 			_set_screen("not_found", "", "")
+
+
+func _show_home() -> void:
+	my_tables = []
+	my_tables_error = ""
+	my_tables_loading = true
+	_set_screen("home", "", "")
+	await _load_my_tables()
+
+
+## Refreshes the server-authoritative list of the user's open tables.
+func refresh_my_tables() -> void:
+	await _load_my_tables()
+
+
+## Navigates directly to a table from the server-side listing without an invite.
+func open_table(table_id: String) -> void:
+	if table_id == "" or busy:
+		return
+	bridge.push_path(ClientRouter.table_path(table_id))
+	await _load_table(table_id)
+
+
+func _load_my_tables() -> void:
+	var epoch := _state_epoch
+	_my_tables_request += 1
+	var request_id := _my_tables_request
+	my_tables_loading = true
+	my_tables_error = ""
+	if screen_kind == "home":
+		emit_signal("changed")
+	var result: ContractResult = await client.list_tables()
+	if epoch != _state_epoch or request_id != _my_tables_request:
+		return
+	my_tables_loading = false
+	if not result.ok:
+		if _handle_unauthorized(result):
+			return
+		my_tables = []
+		my_tables_error = _error_message(result)
+		if screen_kind == "home":
+			emit_signal("changed")
+		return
+	my_tables = result.data.get("tables", [])
+	if screen_kind == "home":
+		emit_signal("changed")
 
 
 func _join_table(token: String, public_id: String = "", from_launch: bool = false) -> void:
@@ -315,6 +365,7 @@ func close_table() -> void:
 	notice = ""
 	poll_error = ""
 	emit_signal("changed")
+	await _load_my_tables()
 
 
 func create_invitation() -> void:
@@ -694,6 +745,10 @@ func _clear_local_session() -> void:
 
 
 func _reset_account_state() -> void:
+	_my_tables_request += 1
+	my_tables = []
+	my_tables_loading = false
+	my_tables_error = ""
 	table = {}
 	game = {}
 	invitation_token = ""

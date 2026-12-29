@@ -99,6 +99,26 @@ static func table_label(table_name: String, public_id: String) -> String:
 	return "%s (%s)" % [table_name, public_id]
 
 
+static func table_status_label(status: String) -> String:
+	match status:
+		"open":
+			return "Open"
+		"closed":
+			return "Closed"
+		_:
+			return status
+
+
+static func table_role_label(role: String) -> String:
+	match role:
+		"organizer":
+			return "Organizer"
+		"member":
+			return "Member"
+		_:
+			return role
+
+
 static func game_status_label(status: String) -> String:
 	match status:
 		"open":
