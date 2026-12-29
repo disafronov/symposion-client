@@ -5,6 +5,7 @@ extends AuthChannel
 
 var init_data_value := ""
 var launch_invite_token_value := ""
+var launch_invite_public_id_value := ""
 var result: ContractResult = ContractResult.failure(0, "invalid_request", "unset")
 var activate_calls := 0
 var authenticate_calls: Array[String] = []
@@ -20,6 +21,10 @@ func init_data() -> String:
 
 func launch_invite_token() -> String:
 	return launch_invite_token_value
+
+
+func launch_invite_public_id() -> String:
+	return launch_invite_public_id_value
 
 
 func authenticate(init_data: String) -> ContractResult:

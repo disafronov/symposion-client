@@ -4,7 +4,7 @@ extends RefCounted
 ## Constants and small helpers for the published `/v1` wire protocol.
 
 const WIRE_VERSION := 1
-const PINNED_CONTRACT_RELEASE := "1.0.0"
+const PINNED_CONTRACT_RELEASE := "1.1.0"
 const RPS_GAME_TYPE := "rock_paper_scissors"
 const RPS_CHOICES: Array[String] = ["rock", "paper", "scissors"]
 const GAME_STATUSES: Array[String] = ["open", "active", "completed", "cancelled"]
@@ -93,6 +93,10 @@ static func game_type_label(game_type: String) -> String:
 	if game_type == RPS_GAME_TYPE:
 		return "Rock Paper Scissors"
 	return game_type
+
+
+static func table_label(table_name: String, public_id: String) -> String:
+	return "%s (%s)" % [table_name, public_id]
 
 
 static func game_status_label(status: String) -> String:

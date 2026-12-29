@@ -41,17 +41,19 @@ static func parse_json(raw: String) -> Dictionary:
 
 
 static func build_invite_url(
-	origin: String, token: String, telegram_app_url: String = ""
+	origin: String, token: String, telegram_app_url: String = "", public_id: String = ""
 ) -> String:
 	if telegram_app_url != "":
 		var app_base := telegram_app_url
 		while app_base.ends_with("/"):
 			app_base = app_base.left(-1)
-		return app_base + "?startapp=" + ClientRouter.invite_start_param(token).uri_encode()
+		return (
+			app_base + "?startapp=" + ClientRouter.invite_start_param(token, public_id).uri_encode()
+		)
 	var base := origin
 	while base.ends_with("/"):
 		base = base.left(-1)
-	return base + "/join/" + token.uri_encode()
+	return base + ClientRouter.invite_path(token, public_id)
 
 
 static func _failure(message: String) -> Dictionary:
@@ -107,4 +109,3 @@ static func _parse_telegram_app_url(value: Variant) -> Dictionary:
 			"message": "telegramAppUrl must be a https://t.me/ link to a bot or named Mini App.",
 		}
 	return {"ok": true, "value": trimmed, "message": ""}
-
