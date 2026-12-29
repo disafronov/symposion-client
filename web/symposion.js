@@ -48,6 +48,10 @@
 		return "";
 	}
 
+	function telegramAvailable() {
+		return telegramWebApp() !== null;
+	}
+
 	function telegramStartParam() {
 		var webApp = telegramWebApp();
 		if (
@@ -184,6 +188,7 @@
 	window.SymposionClient = {
 		configJson: configJson,
 		telegramInitData: telegramInitData,
+		telegramAvailable: telegramAvailable,
 		telegramStartParam: telegramStartParam,
 		activateTelegram: activateTelegram,
 		storageGet: storageGet,

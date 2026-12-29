@@ -15,6 +15,9 @@ func test_telegram_adapter_is_separate_integration_channel() -> void:
 	adapter.activate()
 	assert_eq(bridge.activate_calls, 1)
 	assert_eq(adapter.init_data(), "init-alice")
+	assert_false(adapter.is_embedded())
+	bridge.telegram_available_value = true
+	assert_true(adapter.is_embedded())
 
 	var result: ContractResult = await adapter.authenticate("  init-alice  ")
 	assert_true(result.ok)
@@ -108,6 +111,7 @@ func test_default_browser_bridge_is_a_safe_no_op() -> void:
 	assert_eq(bridge.current_path(), "/")
 	assert_eq(bridge.origin(), "")
 	assert_eq(bridge.telegram_init_data(), "")
+	assert_false(bridge.telegram_available())
 	assert_eq(bridge.telegram_start_param(), "")
 	assert_eq(bridge.storage_get("key"), "")
 	assert_eq(bridge.qr_data_url("text"), "")

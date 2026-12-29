@@ -36,14 +36,24 @@ submitted choices and has no winner/outcome calculation.
   fixed integration endpoint for an opaque bearer token. Telegram is an
   integration channel, not the domain boundary: domain requests use only
   `Authorization: Bearer <token>`. The exchange endpoint is `POST /api/v1/auth/telegram`.
+  On every Telegram launch the current `initData` is verified by the server
+  before any stored bearer is reused; a stored session is bound to its
+  `user.id` and is never used for a different account or when the launch
+  credential is missing or invalid.
 - **State refresh**: request/response snapshots. The table view polls the
   server (every 2 seconds in `src/main.gd`) and fetches the current or latest
   game view. Choices are private before explicit organizer
   reveal; reveal is atomic on the server and visible to all authorized table
   members. The client never renders another player's choice before reveal.
-- **Reconnect**: the session is persisted through browser storage; a reload
-  reads the current table and resolves the active game or latest game history
-  for the revealed result. Invite links use path routes
+- **Reconnect and session recovery**: the session is persisted through browser
+  storage; a reload reads the current table and resolves the active game or
+  latest game history for the revealed result. Outside Telegram a stored
+  session is reused on reload; inside Telegram the launch credential is always
+  verified first. A failed or expired Telegram credential clears the stored
+  bearer and shows relaunch instructions. A `Reset session` control is
+  available from every screen; it clears the bearer and account-specific UI,
+  polling and in-flight state while preserving a pending invitation, then
+  re-authenticates with the current credential. Invite links use path routes
   (`/join/<public_id>/<token>`, `/tables/<table_id>`) as the web fallback so
   Telegram launch hash data is not conflicted, or configurable `t.me` Mini App
   deep links with a `startapp` invitation payload. Legacy token-only
@@ -182,6 +192,27 @@ origin (including the `Authorization` header and JSON content type).
    authorization remains server-side and the `/v1` domain contract is
    unchanged.
 
+#### Session isolation and recovery
+
+Telegram Mini App accounts on the same phone can share origin `localStorage`.
+The client therefore treats the stored bearer as untrusted until the current
+launch identity is established:
+
+- when Telegram provides `initData`, or the page runs inside Telegram, the app
+  exchanges the credential at the auth endpoint before using or keeping a
+  session; the verified `user.id` replaces any stored session bound to another
+  account, and account-specific tables, games, invitations, polling and
+  in-flight responses are discarded;
+- missing, invalid or expired `initData` fails closed: the stored bearer is
+  cleared and the sign-in screen explains that the Mini App must be closed and
+  reopened from Telegram; clearing Telegram app data or signing out of Telegram
+  itself is never required;
+- outside Telegram, with no provider credential, a stored session is reused for
+  the existing web fallback reload behavior;
+- the always-available `Reset session` action clears the stored bearer and all
+  account-specific UI, polling and in-flight state while keeping a pending
+  invite route or `startapp` invite, then re-runs authentication.
+
 #### Real Telegram smoke test
 
 Run these steps against a deployed HTTPS server and client; they are not
@@ -208,6 +239,12 @@ available in the automated development environment:
    it is ignored rather than routed.
 5. Open the plain web fallback `/join/<public_id>/<token>` outside Telegram and
    confirm it shows the sign-in prompt instead of authenticating.
+6. On the same phone, keep two Telegram accounts signed in and launch the same
+   Mini App URL first as account A (create a table and invitation), then as
+   account B. Confirm B authenticates as B and never shows A's table, bearer or
+   private choices; then switch back to A and confirm A authenticates as A
+   again. This multi-account WebView storage-sharing check requires a real
+   telephone and is not covered by the automated environment.
 
 ## Development
 
@@ -266,18 +303,24 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   views, unknown error codes/reasons and URL encoding;
 - Telegram as an isolated identity channel, launch start-parameter parsing and
   QR rendering;
-- app state flows: Telegram channel auth, Telegram invitation deep-link cold
-  start, existing session, single join after navigation and ignored invalid
-  payload, table creation, table name display and organizer rename with
-  validation errors, non-organizer and closed-table guards, member refresh of
-  the updated name, invitation/QR with public identifier and legacy link
-  compatibility, join by link and pasted link, three-player RPS, private
+- app state flows: Telegram channel auth, cross-account A to B to A launches
+  with shared storage, same-account launch verification, missing, invalid and
+  expired `initData` fail-closed behavior, Telegram invitation deep-link cold
+  start, existing session without provider credential, pending invite survival
+  across failed auth and session reset, single join after navigation and
+  ignored invalid payload, table creation, table name display and organizer
+  rename with validation errors, non-organizer and closed-table guards, member
+  refresh of the updated name, invitation/QR with public identifier and legacy
+  link compatibility, join by link and pasted link, three-player RPS, private
   choices before reveal, explicit organizer reveal, reveal rejection before all
   submissions, organizer table authority independent of game role, no
   winner/outcome fields, repeat play, reconnect from completed history, member
   leave success/conflict, organizer leave guard and close refresh, non-organizer
-  close guard, closed table guards, session expiry and polling recovery;
-- UI screens: table name with public identifier heading and closed indicator,
+  close guard, closed table guards, session expiry, 401 re-authentication
+  recovery, explicit session reset clearing account state and ignoring
+  in-flight poll results, and polling recovery;
+- UI screens: always-accessible `Reset session` action on normal and error
+  screens, table name with public identifier heading and closed indicator,
   organizer rename input/button, three Rock/Paper/Scissors controls,
   organizer-only reveal and start controls (including an observing organizer),
   non-organizer hiding of organizer controls including rename, member leave

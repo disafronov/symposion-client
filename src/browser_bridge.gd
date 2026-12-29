@@ -34,6 +34,11 @@ func telegram_init_data() -> String:
 	return ""
 
 
+## Whether the page runs inside the Telegram Mini App provider context.
+func telegram_available() -> bool:
+	return false
+
+
 func telegram_start_param() -> String:
 	return ""
 

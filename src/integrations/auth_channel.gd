@@ -14,6 +14,12 @@ func init_data() -> String:
 	return ""
 
 
+## Whether the app is running inside a provider context that must verify its
+## launch identity before reusing a cached session.
+func is_embedded() -> bool:
+	return false
+
+
 func launch_invite_token() -> String:
 	return ""
 
