@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Symposion asset cache probe</title>
+		<style>
+			body { font-family: sans-serif; margin: 1rem; }
+			pre { white-space: pre-wrap; word-break: break-word; }
+			button { margin: 0.25rem; }
+		</style>
+	</head>
+	<body>
+		<h1>Asset cache probe</h1>
+		<p>Diagnostics for HTTP cache, Cache Storage, service workers and IndexedDB. Only static asset URLs are probed.</p>
+		<div>
+			<button id="diagnose">Diagnostics</button>
+			<button id="measure">Fetch + compile asset</button>
+			<button id="worker">Register service worker</button>
+			<button id="clear">Clear probe storage</button>
+		</div>
+		<pre id="output"></pre>
+		<script src="probe.js"></script>
+		<script>
+			(function () {
+				"use strict";
+				var params = new URLSearchParams(window.location.search);
+				var asset = params.get("asset") || "/index.wasm";
+				var output = document.getElementById("output");
+				function show(value) {
+					output.textContent = JSON.stringify(value, null, 2);
+					window.__PROBE_RESULT__ = value;
+				}
+				document.getElementById("diagnose").addEventListener("click", async function () {
+					show(await window.AssetCacheProbe.runPageDiagnostics({ asset: asset }));
+				});
+				document.getElementById("measure").addEventListener("click", async function () {
+					var result = await window.AssetCacheProbe.measureFetch(asset, {
+						compile: params.get("compile") === "1",
+						digest: params.get("digest") === "1",
+					});
+					show(result);
+				});
+				document.getElementById("worker").addEventListener("click", async function () {
+					try {
+						var result = await window.AssetCacheProbe.registerAssetWorker({
+							workerUrl: "sw.js",
+							scope: "/",
+						});
+						show(result);
+					} catch (error) {
+						show({ error: String(error) });
+					}
+				});
+				document.getElementById("clear").addEventListener("click", async function () {
+					show(await window.AssetCacheProbe.clearProbeStorage());
+				});
+				if (params.get("autorun") === "1") {
+					window.AssetCacheProbe.runPageDiagnostics({
+						asset: asset,
+						measure: params.get("measure") === "1",
+						compile: params.get("compile") === "1",
+						digest: params.get("digest") === "1",
+						registerWorker: params.get("worker") === "1",
+						workerUrl: params.get("workerUrl") || "sw.js",
+					}).then(show);
+				}
+			})();
+		</script>
+	</body>
+</html>
