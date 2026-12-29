@@ -1,9 +1,10 @@
 extends RefCounted
 
-## In-memory `/v1` contract v1.0.0 server for client tests. It mirrors the
-## published protocol: table/game-session/RPS layers, explicit game_type
-## discrimination, two or more RPS players, private choices, explicit organizer
-## reveal to generic `completed` status, and no winner calculation.
+## In-memory `/v1` contract server for client tests. It mirrors the published
+## protocol: table/game-session/RPS layers, table names and public identifiers,
+## explicit game_type discrimination, two or more RPS players, private choices,
+## explicit organizer reveal to generic `completed` status, and no winner
+## calculation.
 
 const USERS := {
 	"pt-alice": {"display_name": "Alice", "init_data": "init-alice"},
@@ -11,9 +12,10 @@ const USERS := {
 	"pt-carol": {"display_name": "Carol", "init_data": "init-carol"},
 	"pt-dave": {"display_name": "Dave", "init_data": "init-dave"},
 }
+const PUBLIC_IDS: Array[String] = ["A7F2", "B8C3", "C9D4"]
 
 var wire_version := 1
-var contract_version := "1.0.0"
+var contract_version := "1.1.0"
 var game_types: Array = ["rock_paper_scissors"]
 var users: Dictionary = USERS.duplicate(true)
 var requests: Array = []
@@ -114,6 +116,19 @@ func request_json(
 			return ContractResult.success(201, _create_invitation(table))
 	if not _is_member(table, user_id):
 		return _failure(403, "not_a_member", "Requester is not a member of this table.")
+	if route.size() == 3 and route[2] == "rename" and method == "POST":
+		if table.organizer_id != user_id:
+			return _failure(
+				403, "not_organizer", "Only the table organizer may perform this operation."
+			)
+		var rename_payload := _body_dict(body)
+		var name_value: Variant = rename_payload.get("name")
+		if not ContractValidate.is_valid_table_name(name_value):
+			return _failure(400, "invalid_request", "The request body does not satisfy the schema.")
+		if table.status == "closed":
+			return _failure(409, "conflict", "The table is closed.", "table_closed")
+		table.name = String(name_value)
+		return ContractResult.success(200, _table_view(table))
 	if route.size() == 3 and route[2] == "games":
 		if method == "GET":
 			var summaries: Array = []
@@ -287,8 +302,11 @@ func _auth_telegram(body: Variant) -> ContractResult:
 
 func _create_table(user_id: String) -> ContractResult:
 	_table_counter += 1
+	var public_ids_index := (_table_counter - 1) % PUBLIC_IDS.size()
 	var table := {
 		"table_id": "tbl-%d" % _table_counter,
+		"name": "Table",
+		"public_id": PUBLIC_IDS[public_ids_index],
 		"status": "open",
 		"organizer_id": user_id,
 		"member_ids": [user_id],
@@ -460,6 +478,8 @@ func _table_view(table: Dictionary) -> Dictionary:
 		)
 	return {
 		"table_id": table.table_id,
+		"name": table.name,
+		"public_id": table.public_id,
 		"status": table.status,
 		"organizer_id": table.organizer_id,
 		"members": members,

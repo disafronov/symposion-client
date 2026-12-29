@@ -7,7 +7,6 @@ func test_config_defaults_and_normalization() -> void:
 	var config: ClientConfig = result.get("config")
 	assert_eq(config.server_url, "")
 
-
 	assert_eq(config.telegram_app_url, "")
 
 	var custom := (
@@ -27,7 +26,6 @@ func test_config_defaults_and_normalization() -> void:
 	assert_true(custom.ok)
 	var custom_config: ClientConfig = custom.get("config")
 	assert_eq(custom_config.server_url, "https://server.test")
-
 
 	assert_eq(custom_config.telegram_app_url, "https://t.me/symposion_bot/play")
 
@@ -93,6 +91,25 @@ func test_config_build_invite_url() -> void:
 		),
 		"https://t.me/symposion_bot/play?startapp=join_aW52aXRlLXRva2VuLTE",
 	)
+	assert_eq(
+		ClientConfig.build_invite_url("https://client.test/", "a/b?c", "", "A7F2"),
+		"https://client.test/join/A7F2/a%2Fb%3Fc",
+	)
+	assert_eq(
+		(
+			ClientConfig
+			. build_invite_url(
+				"https://client.test/",
+				"invite-token-1",
+				"https://t.me/symposion_bot/play/",
+				"A7F2",
+			)
+		),
+		(
+			"https://t.me/symposion_bot/play?startapp="
+			+ ClientRouter.invite_start_param("invite-token-1", "A7F2").uri_encode()
+		),
+	)
 
 
 func test_protocol_endpoint_and_versions() -> void:
@@ -131,6 +148,8 @@ func test_protocol_labels_and_conflicts() -> void:
 	assert_eq(ContractProtocol.choice_label("Scissors"), "Scissors")
 	assert_eq(ContractProtocol.choice_label("lizard"), "Lizard")
 	assert_eq(ContractProtocol.choice_label(null), "")
+	assert_eq(ContractProtocol.table_label("Table", "A7F2"), "Table (A7F2)")
+	assert_eq(ContractProtocol.table_label("Friday Games", "A7F2"), "Friday Games (A7F2)")
 	assert_eq(ContractProtocol.game_type_label("rock_paper_scissors"), "Rock Paper Scissors")
 	assert_eq(ContractProtocol.game_type_label("future_game"), "future_game")
 	assert_eq(ContractProtocol.game_status_label("completed"), "Completed")

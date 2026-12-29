@@ -232,8 +232,16 @@ func _render_table() -> void:
 	var is_closed := str(table.get("status", "")) == "closed"
 
 	var table_card := _add_card()
-	var status_label := "Closed" if is_closed else "Open"
-	_add_title(table_card, "Table (%s)" % status_label)
+	var table_label := ContractProtocol.table_label(
+		str(table.get("name", "")), str(table.get("public_id", ""))
+	)
+	var title_label := _add_title(table_card, table_label)
+	title_label.name = "TableTitle"
+	if is_closed:
+		var closed_label := _add_label(table_card, "Closed", COLOR_DANGER_INK, 14)
+		closed_label.name = "TableClosedStatus"
+	if is_organizer and not is_closed:
+		_render_rename_control(table_card)
 	_add_heading(table_card, "Members")
 	for member_value: Variant in table.get("members", []):
 		if typeof(member_value) != TYPE_DICTIONARY:
@@ -311,6 +319,20 @@ func _render_table_actions(table: Dictionary, is_organizer: bool, is_closed: boo
 		return
 	_add_label(card, "Leave this table and return to the home screen.", COLOR_MUTED)
 	_add_button(card, "Leave table", _on_leave_table_pressed, false, app.busy, "LeaveTableButton")
+
+
+func _render_rename_control(card: VBoxContainer) -> void:
+	var name_input := LineEdit.new()
+	name_input.name = "TableNameInput"
+	name_input.text = str(app.table.get("name", ""))
+	name_input.placeholder_text = "Table name"
+	name_input.max_length = ContractValidate.TABLE_NAME_MAX_LENGTH
+	name_input.custom_minimum_size = Vector2(0, 48)
+	name_input.add_theme_font_size_override("font_size", 16)
+	card.add_child(name_input)
+	_add_button(
+		card, "Rename table", _on_rename_table_pressed, false, app.busy, "RenameTableButton"
+	)
 
 
 func _render_invite_card() -> void:
@@ -758,6 +780,12 @@ func _on_cancel_close_pressed() -> void:
 
 func _on_create_invite_pressed() -> void:
 	await app.create_invitation()
+
+
+func _on_rename_table_pressed() -> void:
+	var input := find_child("TableNameInput", true, false) as LineEdit
+	if input != null:
+		await app.rename_table(input.text)
 
 
 func _on_copy_invite_pressed(url: String) -> void:

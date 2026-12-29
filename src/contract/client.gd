@@ -39,6 +39,15 @@ func get_table(table_id: String) -> ContractResult:
 	return _validated(raw, ContractValidate.expect_table_view(raw.data))
 
 
+func rename_table(table_id: String, table_name: String) -> ContractResult:
+	var raw: ContractResult = await _request_authed(
+		"POST", "/tables/%s/rename" % table_id.uri_encode(), {"name": table_name}
+	)
+	if not raw.ok:
+		return raw
+	return _validated(raw, ContractValidate.expect_table_view(raw.data))
+
+
 ## Removes a table member; a non-organizer removes only itself to leave.
 func remove_member(table_id: String, participant_id: String) -> ContractResult:
 	return await _request_authed(

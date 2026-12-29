@@ -1,2 +1,4 @@
 # Missing keys are filled from the gdlint defaults.
 max-file-lines: 3000
+# The public app facade and the Godot test suites keep growing with each flow.
+max-public-methods: 30
