@@ -7,7 +7,10 @@ extends RefCounted
 const TABLE_STATUSES: Array[String] = ["open", "closed"]
 const MEMBER_ROLES: Array[String] = ["organizer", "member"]
 const GAME_ROLES: Array[String] = ["player", "observer"]
-const GAME_STATUSES: Array[String] = ["open", "active", "revealed", "cancelled"]
+const GAME_STATUSES: Array[String] = ["open", "active", "completed", "cancelled"]
+const GAME_TYPE_PATTERN := "^[a-z][a-z0-9_]*$"
+const RPS_GAME_TYPE := "rock_paper_scissors"
+const RPS_CHOICES: Array[String] = ["rock", "paper", "scissors"]
 
 
 static func _ok(value: Dictionary) -> Dictionary:
@@ -33,6 +36,14 @@ static func _is_id(value: Variant) -> bool:
 static func _id_field(record: Dictionary, field: String) -> String:
 	var value: Variant = record.get(field)
 	return String(value) if _is_id(value) else ""
+
+
+static func _is_game_type(value: Variant) -> bool:
+	if typeof(value) != TYPE_STRING or value == "":
+		return false
+	var regex := RegEx.new()
+	regex.compile(GAME_TYPE_PATTERN)
+	return regex.search(String(value)) != null
 
 
 static func expect_auth_session(value: Variant) -> Dictionary:
@@ -95,7 +106,7 @@ static func expect_protocol_info(value: Variant) -> Dictionary:
 		return _invalid("protocol")
 	var normalized_types: Array = []
 	for game_type: Variant in game_types:
-		if typeof(game_type) != TYPE_STRING or String(game_type) == "":
+		if not _is_game_type(game_type):
 			return _invalid("protocol")
 		normalized_types.append(String(game_type))
 	return _ok(
@@ -185,16 +196,17 @@ static func expect_game_view(value: Variant) -> Dictionary:
 	var record: Dictionary = value
 	var game_id := _id_field(record, "game_id")
 	var table_id := _id_field(record, "table_id")
-	var game_type := _id_field(record, "game_type")
+	var game_type_value: Variant = record.get("game_type")
 	var status: Variant = record.get("status")
 	if (
 		game_id == ""
 		or table_id == ""
-		or game_type == ""
+		or not _is_game_type(game_type_value)
 		or typeof(status) != TYPE_STRING
 		or not GAME_STATUSES.has(status)
 	):
 		return _invalid("game")
+	var game_type := String(game_type_value)
 	var you_value: Variant = record.get("you")
 	if not _is_record(you_value):
 		return _invalid("game")
@@ -206,18 +218,22 @@ static func expect_game_view(value: Variant) -> Dictionary:
 	if typeof(record.get("players")) != TYPE_ARRAY:
 		return _invalid("game")
 	var players: Array = []
+	var is_rps := game_type == RPS_GAME_TYPE
 	for player_value: Variant in record.get("players"):
 		if not _is_record(player_value):
 			return _invalid("game")
 		var player_record: Dictionary = player_value
 		var participant_id := _id_field(player_record, "participant_id")
-		var submitted: Variant = player_record.get("submitted")
-		if participant_id == "" or typeof(submitted) != TYPE_BOOL:
+		if participant_id == "":
 			return _invalid("game")
-		if not player_record.has("choice"):
+		if not is_rps:
+			players.append({"participant_id": participant_id})
+			continue
+		var submitted: Variant = player_record.get("submitted")
+		if typeof(submitted) != TYPE_BOOL or not player_record.has("choice"):
 			return _invalid("game")
 		var choice: Variant = player_record.get("choice")
-		if choice != null and (typeof(choice) != TYPE_STRING or String(choice) == ""):
+		if choice != null and (typeof(choice) != TYPE_STRING or not RPS_CHOICES.has(choice)):
 			return _invalid("game")
 		(
 			players
@@ -241,6 +257,13 @@ static func expect_game_view(value: Variant) -> Dictionary:
 	)
 
 
+static func expect_rps_game_view(value: Variant) -> Dictionary:
+	var checked := expect_game_view(value)
+	if not checked.ok or str(checked.value.get("game_type", "")) != RPS_GAME_TYPE:
+		return _invalid("game")
+	return checked
+
+
 static func expect_game_list(value: Variant) -> Dictionary:
 	if not _is_record(value):
 		return _invalid("game list")
@@ -253,15 +276,16 @@ static func expect_game_list(value: Variant) -> Dictionary:
 			return _invalid("game list")
 		var summary: Dictionary = summary_value
 		var game_id := _id_field(summary, "game_id")
-		var game_type := _id_field(summary, "game_type")
+		var game_type_value: Variant = summary.get("game_type")
 		var status: Variant = summary.get("status")
 		if (
 			game_id == ""
-			or game_type == ""
+			or not _is_game_type(game_type_value)
 			or typeof(status) != TYPE_STRING
 			or not GAME_STATUSES.has(status)
 		):
 			return _invalid("game list")
+		var game_type := String(game_type_value)
 		if typeof(summary.get("player_ids")) != TYPE_ARRAY:
 			return _invalid("game list")
 		var player_ids: Array = []

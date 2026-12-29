@@ -118,7 +118,11 @@ func submit_choice(table_id: String, game_id: String, choice: String) -> Contrac
 	var raw: ContractResult = await _request_authed(
 		"POST",
 		"/tables/%s/games/%s/actions" % [table_id.uri_encode(), game_id.uri_encode()],
-		{"action": "choose", "choice": choice},
+		{
+			"game_type": ContractProtocol.RPS_GAME_TYPE,
+			"action": "choose",
+			"choice": choice,
+		},
 	)
 	if not raw.ok:
 		return raw
@@ -132,7 +136,7 @@ func reveal_game(table_id: String, game_id: String) -> ContractResult:
 	)
 	if not raw.ok:
 		return raw
-	return _validated(raw, ContractValidate.expect_game_view(raw.data))
+	return _validated(raw, ContractValidate.expect_rps_game_view(raw.data))
 
 
 func _request_authed(method: String, path: String, body: Variant = null) -> ContractResult:

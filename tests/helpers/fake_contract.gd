@@ -1,8 +1,9 @@
 extends RefCounted
 
-## In-memory revised `/v1` contract server for client tests. It mirrors the
-## published protocol after the owner correction: two or more RPS players,
-## private choices, explicit organizer reveal, and no winner calculation.
+## In-memory `/v1` contract v1.0.0 server for client tests. It mirrors the
+## published protocol: table/game-session/RPS layers, explicit game_type
+## discrimination, two or more RPS players, private choices, explicit organizer
+## reveal to generic `completed` status, and no winner calculation.
 
 const USERS := {
 	"pt-alice": {"display_name": "Alice", "init_data": "init-alice"},
@@ -162,7 +163,9 @@ func request_json(
 			var action: Variant = payload.get("action")
 			var choice: Variant = payload.get("choice")
 			if (
-				action != "choose"
+				game.game_type != ContractProtocol.RPS_GAME_TYPE
+				or payload.get("game_type") != ContractProtocol.RPS_GAME_TYPE
+				or action != "choose"
 				or typeof(choice) != TYPE_STRING
 				or not ContractProtocol.RPS_CHOICES.has(choice)
 			):
@@ -192,6 +195,8 @@ func request_json(
 				return _failure(
 					403, "not_organizer", "Only the table organizer may perform this operation."
 				)
+			if game.game_type != ContractProtocol.RPS_GAME_TYPE:
+				return _failure(400, "invalid_request", "The requested game type is not supported.")
 			if game.status != "active":
 				return _failure(
 					409,
@@ -207,7 +212,7 @@ func request_json(
 						"Not every player has submitted a choice.",
 						"not_all_submitted"
 					)
-			game.status = "revealed"
+			game.status = "completed"
 			return ContractResult.success(200, _game_view(table, game, user_id))
 		if route.size() == 5 and route[4] == "cancel" and method == "POST":
 			if table.organizer_id != user_id:
@@ -409,28 +414,32 @@ func _game_summary(game: Dictionary) -> Dictionary:
 func _game_view(table: Dictionary, game: Dictionary, viewer_id: String) -> Dictionary:
 	var is_player: bool = game.player_ids.has(viewer_id)
 	var players: Array = []
-	for participant_id: String in game.player_ids:
-		var submitted: bool = game.choices.has(participant_id)
-		var choice: Variant = null
-		if game.status == "revealed":
-			submitted = true
-			choice = game.choices.get(participant_id)
-		elif (
-			(game.status == "active" or game.status == "cancelled")
-			and participant_id == viewer_id
-			and submitted
-		):
-			choice = game.choices.get(participant_id)
-		(
-			players
-			. append(
-				{
-					"participant_id": participant_id,
-					"submitted": submitted,
-					"choice": choice,
-				}
+	if str(game.game_type) == ContractProtocol.RPS_GAME_TYPE:
+		for participant_id: String in game.player_ids:
+			var submitted: bool = game.choices.has(participant_id)
+			var choice: Variant = null
+			if game.status == "completed":
+				submitted = true
+				choice = game.choices.get(participant_id)
+			elif (
+				(game.status == "active" or game.status == "cancelled")
+				and participant_id == viewer_id
+				and submitted
+			):
+				choice = game.choices.get(participant_id)
+			(
+				players
+				. append(
+					{
+						"participant_id": participant_id,
+						"submitted": submitted,
+						"choice": choice,
+					}
+				)
 			)
-		)
+	else:
+		for participant_id: String in game.player_ids:
+			players.append({"participant_id": participant_id})
 	return {
 		"game_id": game.game_id,
 		"table_id": table.table_id,
