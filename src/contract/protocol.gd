@@ -1,23 +1,19 @@
 class_name ContractProtocol
 extends RefCounted
 
-## Constants and small helpers for the published `/v1` wire protocol.
+## Constants and small helpers for the published `/v3` wire protocol.
 
-const WIRE_VERSION := 1
-const PINNED_CONTRACT_RELEASE := "1.1.0"
-const RPS_GAME_TYPE := "rock_paper_scissors"
-const RPS_CHOICES: Array[String] = ["rock", "paper", "scissors"]
-const GAME_STATUSES: Array[String] = ["open", "active", "completed", "cancelled"]
+const WIRE_VERSION := 3
+const PINNED_CONTRACT_RELEASE := "3.0.0"
+const FIELD_TYPES: Array[String] = ["single_choice", "free_text"]
+const RESPONSE_VISIBILITIES: Array[String] = ["hidden_until_reveal", "host_visible"]
+const REQUEST_STATUSES: Array[String] = ["open", "closed", "revealed", "cancelled"]
 
 const CONFLICT_MESSAGES := {
 	"table_closed": "This table is closed.",
-	"game_in_progress": "A game is already in progress at this table.",
-	"game_state_invalid": "The game state changed. Please try again.",
-	"not_enough_players": "At least two players are needed before the game can start.",
-	"not_all_submitted": "Every player must submit a choice before the organiser can reveal them.",
-	"choice_locked": "Your choice is already locked in.",
-	"active_game_member": "A player in an active game cannot leave the table.",
-	"organizer_must_close": "The organiser must close the table instead of leaving.",
+	"request_state_invalid": "This request is no longer accepting that action.",
+	"response_locked": "Your response is already locked in.",
+	"host_must_close": "The host must close the table instead of leaving.",
 }
 
 
@@ -25,7 +21,7 @@ static func endpoint(server_url: String, path: String) -> String:
 	var base := server_url
 	while base.ends_with("/"):
 		base = base.left(-1)
-	return base + "/v1" + path
+	return base + "/v3" + path
 
 
 static func parse_contract_version(raw: Variant) -> Dictionary:
@@ -68,31 +64,34 @@ static func check_protocol(protocol: Dictionary, required_wire_version: int) -> 
 				% (contract_version if contract_version != "" else "missing")
 			),
 		}
+	var field_types: Variant = protocol.get("field_types", [])
+	if typeof(field_types) != TYPE_ARRAY:
+		return {
+			"compatible": false,
+			"message": "The server did not advertise supported input field types.",
+		}
+	for field_type: String in FIELD_TYPES:
+		if not field_types.has(field_type):
+			return {
+				"compatible": false,
+				"message": "The server does not advertise %s field support." % field_type,
+			}
+	var visibilities: Variant = protocol.get("response_visibilities", [])
+	if typeof(visibilities) != TYPE_ARRAY:
+		return {
+			"compatible": false,
+			"message": "The server did not advertise supported response visibility modes.",
+		}
+	for visibility: String in RESPONSE_VISIBILITIES:
+		if not visibilities.has(visibility):
+			return {
+				"compatible": false,
+				"message": "The server does not advertise %s response visibility." % visibility,
+			}
 	return {
 		"compatible": true,
 		"message": "Wire %d, contract %s" % [int(wire_version), contract_version],
 	}
-
-
-static func choice_label(choice: Variant) -> String:
-	if typeof(choice) != TYPE_STRING or choice == "":
-		return ""
-	match String(choice).to_lower():
-		"rock":
-			return "Rock"
-		"paper":
-			return "Paper"
-		"scissors":
-			return "Scissors"
-		_:
-			var text := String(choice)
-			return text.left(1).to_upper() + text.substr(1)
-
-
-static func game_type_label(game_type: String) -> String:
-	if game_type == RPS_GAME_TYPE:
-		return "Rock Paper Scissors"
-	return game_type
 
 
 static func table_label(table_name: String, public_id: String) -> String:
@@ -111,26 +110,50 @@ static func table_status_label(status: String) -> String:
 
 static func table_role_label(role: String) -> String:
 	match role:
-		"organizer":
-			return "Organizer"
+		"host":
+			return "Host"
 		"member":
 			return "Member"
 		_:
 			return role
 
 
-static func game_status_label(status: String) -> String:
+static func request_status_label(status: String) -> String:
 	match status:
 		"open":
-			return "Waiting for players"
-		"active":
-			return "In progress"
-		"completed":
-			return "Completed"
+			return "Open"
+		"closed":
+			return "Responses closed"
+		"revealed":
+			return "Revealed"
 		"cancelled":
 			return "Cancelled"
 		_:
 			return status
+
+
+static func response_visibility_label(visibility: String) -> String:
+	match visibility:
+		"hidden_until_reveal":
+			return "Private until reveal"
+		"host_visible":
+			return "Host can view responses"
+		_:
+			return visibility
+
+
+static func field_type_label(field_type: String) -> String:
+	match field_type:
+		"single_choice":
+			return "Single choice"
+		"free_text":
+			return "Free text"
+		_:
+			return field_type
+
+
+static func is_known_response_visibility(visibility: String) -> bool:
+	return RESPONSE_VISIBILITIES.has(visibility)
 
 
 static func conflict_message(reason: String, fallback: String) -> String:
