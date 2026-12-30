@@ -1,5 +1,7 @@
 # Persistent static asset caching research (issue #24)
 
+**Implementation decision (2026-12-30):** whole-export content addressing at Docker packaging time, with a root redirect loader and ordinary immutable HTTP caching. Per-file manifests, Cache Storage wrappers, rolling-update coordination and special WebView cache handling are explicitly out of scope. The original research below is retained as evidence, not the implementation plan.
+
 Research date: 2026-12-29. Scope: persistent caching of unchanged Godot Web
 static assets (primarily `index.wasm`) across Telegram Mini App hosts and
 ordinary browsers. Engine-size optimization is out of scope (#15).

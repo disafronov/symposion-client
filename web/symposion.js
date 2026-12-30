@@ -123,7 +123,12 @@
 	}
 
 	function currentPath() {
-		return window.location.pathname;
+		var path = window.location.pathname;
+		if (/^\/assets\/[0-9a-f]{64}\/index\.html$/.test(path)) {
+			var route = new URLSearchParams(window.location.search).get("__symposion_route");
+			return route && route.startsWith("/") && !route.startsWith("//") ? route : "/";
+		}
+		return path;
 	}
 
 	function pushPath(path) {

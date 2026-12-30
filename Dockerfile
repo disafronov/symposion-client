@@ -19,7 +19,9 @@ RUN mkdir -p dist \
 COPY web/symposion.js web/vendor/qrcode.js ./dist/
 
 # Precompress large Web export assets; retain originals for clients without gzip.
-RUN gzip -9 -k dist/index.wasm dist/index.pck dist/index.js
+COPY docker/package-web.sh /tmp/package-web.sh
+RUN sh /tmp/package-web.sh dist \
+    && gzip -9 -n -k dist/assets/*/index.wasm dist/assets/*/index.pck dist/assets/*/index.js
 
 # Serve the static Web export with nginx as an unprivileged user; runtime
 # configuration is generated from environment variables by the entrypoint.
