@@ -1,0 +1,1 @@
+window.__SYMPOSION_CONFIG__ = {"serverUrl":"${SYMPOSION_SERVER_URL}","telegramAppUrl":"${SYMPOSION_TELEGRAM_APP_URL}"};
