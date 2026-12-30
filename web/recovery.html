@@ -1,0 +1,50 @@
+<script>
+(() => {
+    const launch = new URL(location.href);
+    const key = "__symposion_retry";
+    let recovering = false;
+    window.symposionRecover = () => {
+        if (recovering) return;
+        recovering = true;
+        const attempts = Number(launch.searchParams.get(key) || 0);
+        if (!Number.isInteger(attempts) || attempts < 0 || attempts >= 5) {
+            document.body.textContent = "Unable to load Symposion. Please reopen the app.";
+            return;
+        }
+        const route = launch.searchParams.get("__symposion_route") || "/";
+        const target = new URL("/", location.origin);
+        if (route.startsWith("/") && !route.startsWith("//")) target.pathname = route;
+        if (target.pathname.startsWith("/assets/")) target.pathname = "/";
+        target.search = launch.search;
+        target.searchParams.delete("__symposion_route");
+        target.searchParams.set(key, String(attempts + 1));
+        target.hash = launch.hash;
+        setTimeout(() => location.replace(target.href), 1000);
+    };
+    window.addEventListener("error", event => {
+        const element = event.target;
+        if (element instanceof HTMLScriptElement && new URL(element.src).origin === location.origin) {
+            window.symposionRecover();
+        }
+    }, true);
+    const fetchResource = window.fetch.bind(window);
+    const failures = new Map();
+    window.fetch = async (...args) => {
+        const response = await fetchResource(...args);
+        const url = new URL(response.url || String(args[0]), location.href);
+        if (url.origin === location.origin && url.pathname.startsWith("/assets/")) {
+            if (response.status === 503) {
+                const count = (failures.get(url.pathname) || 0) + 1;
+                failures.set(url.pathname, count);
+                if (count >= 4) window.symposionRecover();
+            } else if (response.ok) failures.delete(url.pathname);
+        }
+        return response;
+    };
+    window.symposionLoaded = () => {
+        const current = new URL(location.href);
+        current.searchParams.delete(key);
+        history.replaceState(history.state, "", current.href);
+    };
+})();
+</script>

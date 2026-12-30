@@ -46,5 +46,8 @@ done
 curl -fsS -H 'Accept-Encoding: gzip' -D "$tmp/headers" "$url/${asset%/*}/index.wasm" -o "$tmp/wasm.gz"
 grep -qi '^Content-Encoding: gzip' "$tmp/headers"
 gzip -dc "$tmp/wasm.gz" | cmp - "$tmp/dist/index.wasm"
-test "$(curl -s -o /dev/null -w '%{http_code}' "$url/${asset%/*}/missing")" = 404
+test "$(curl -s -D "$tmp/headers" -o "$tmp/unavailable" -w '%{http_code}' "$url${asset%/*}/missing")" = 503
+grep -qi '^Retry-After: 1' "$tmp/headers"
+grep -qi '^Cache-Control: no-store' "$tmp/headers"
+grep -Fq 'window.symposionRecover();' "$tmp/unavailable"
 python3 tests/check_export.py "$tmp/dist" --packaged
