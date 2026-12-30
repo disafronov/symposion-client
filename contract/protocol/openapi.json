@@ -1,0 +1,1459 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Symposion wire protocol",
+    "version": "3.0.0",
+    "description": "Machine-readable Symposion wire contract version 3. Application HTTP API routes are served under the reserved /api namespace, with wire version 3 endpoints under /api/v3; operational /healthz and /readyz endpoints remain outside /api, and the existing /api/v1/auth/telegram authentication integration route is preserved. It separates the table contract from the generic request/response contract. Host-side profiles such as the permanent free rock-paper-scissors reference profile are separate host-side artifacts composed from these generic endpoints and have no wire discriminator. Normative semantics are in protocol/PROTOCOL.md."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "meta",
+      "description": "Protocol discovery and compatibility."
+    },
+    {
+      "name": "tables",
+      "description": "Host-controlled game-independent table lifecycle, invitations and membership."
+    },
+    {
+      "name": "requests",
+      "description": "Generic request creation, explicit recipient authorization, typed responses, collection closure, atomic reveal and cancellation."
+    }
+  ],
+  "paths": {
+    "/api/v3/protocol": {
+      "get": {
+        "tags": [
+          "meta"
+        ],
+        "operationId": "getProtocol",
+        "summary": "Advertise supported wire version and capabilities",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Protocol information for compatibility checks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v3/tables": {
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "listTables",
+        "summary": "List the caller's open tables",
+        "description": "Authenticated. Returns open tables in which the caller currently has membership, including host memberships regardless of recipient status. Closed tables, other users' tables and departed memberships are excluded. Ordered by table creation, oldest first; an empty list is returned when the caller belongs to no open table.",
+        "responses": {
+          "200": {
+            "description": "Open tables in the caller's current membership.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "createTable",
+        "summary": "Create an open table",
+        "description": "Any authenticated principal creates a table and becomes its host. The table starts with the default editable name Table and an immutable server-assigned public identifier. Table creation is free in general in every deployment, including rock-paper-scissors and non-game interactions; the contract defines no billing, sponsorship or advertising fields.",
+        "responses": {
+          "201": {
+            "description": "Created table view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "getTable",
+        "summary": "Read table state",
+        "description": "Member-only. Closed tables remain readable by members.",
+        "responses": {
+          "200": {
+            "description": "Table view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/rename": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "renameTable",
+        "summary": "Rename an open table",
+        "description": "Host-only. Renames an open table without changing its identity, public identifier, membership, invitations or requests. Names are not required to be unique. Validation errors return 400 invalid_request; renaming a closed table returns 409 table_closed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameTableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed table view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/invitations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "createInvitation",
+        "summary": "Create a reusable table invitation",
+        "description": "Host-only. The returned token can be represented as a link or QR code and is reusable until revoked or the table closes.",
+        "responses": {
+          "201": {
+            "description": "Created invitation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "listInvitations",
+        "summary": "List active invitations",
+        "description": "Host-only. Returns active invitations in creation order; revoked invitations are omitted.",
+        "responses": {
+          "200": {
+            "description": "Active invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/invitations/{invitation_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/InvitationId"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "revokeInvitation",
+        "summary": "Revoke an invitation",
+        "description": "Host-only. Revocation is permanent for the invitation token.",
+        "responses": {
+          "204": {
+            "description": "Invitation revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/invitations/accept": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "acceptInvitation",
+        "summary": "Join a table using an invitation token",
+        "description": "Authenticated. Joining is idempotent for an existing member. Unknown or revoked tokens return 404; a closed table returns 409 table_closed. Joining while requests exist is allowed and does not enroll the new member into existing explicit recipient lists.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Joined table view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/members/{participant_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/ParticipantId"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "removeMember",
+        "summary": "Leave or remove a table member",
+        "description": "A member may remove itself (leave). The host may remove another member. The host cannot leave or remove itself; the host must close the table instead. Existing requests retain their explicit recipient list as a historical snapshot; the departed member loses table access while previously submitted responses remain persisted under request visibility rules.",
+        "responses": {
+          "204": {
+            "description": "Membership removed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/close": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "operationId": "closeTable",
+        "summary": "Close a table",
+        "description": "Host-only. Closing revokes invitations and cancels all open or closed requests without disclosing hidden response content; revealed requests remain readable history. Closing an already closed table is idempotent and returns the current closed table view.",
+        "responses": {
+          "200": {
+            "description": "Closed table view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "listRequests",
+        "summary": "List requests readable at a table",
+        "description": "Member-only. Returns request summaries in creation order without response content. The host sees every request; an ordinary member sees only requests where the caller is an explicit recipient; a non-recipient member sees an empty list. Closed tables remain readable.",
+        "responses": {
+          "200": {
+            "description": "Readable request summaries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "createRequest",
+        "summary": "Create a generic request",
+        "description": "Host-only. Creates an open request with self-contained content, typed fields, an explicit non-empty recipient list of current table members and a response visibility mode. The host may include or exclude itself as a recipient. No manual participant enrollment endpoint exists. Invalid fields, recipients or visibility return 400 invalid_request; a closed table returns 409 table_closed. Multiple requests may coexist at one table.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created request view for the requester.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests/{request_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "getRequest",
+        "summary": "Read recipient-specific request state",
+        "description": "Host or explicit recipient reader. The response is filtered for the authenticated requester according to the request response visibility rules. Non-recipient ordinary members receive 403 not_a_recipient; non-members receive 403 not_a_member. Terminal requests and closed tables remain readable.",
+        "responses": {
+          "200": {
+            "description": "Requester-specific request view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests/{request_id}/responses": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "submitResponse",
+        "summary": "Submit the caller's response to a request",
+        "description": "Explicit-recipient-only. Submits a response object keyed by the request field keys, validated against the declared single-choice options and free-text bounds. The host must be an explicit recipient to submit; otherwise 403 not_a_recipient. A non-member receives 403 not_a_member. The first accepted response is locked; an identical retry while open returns 200 idempotently, different content returns 409 response_locked, and any response attempt after closure, reveal or cancellation including an identical late retry returns 409 request_state_invalid. Success returns the requester-specific RequestView.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitResponseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Requester-specific request view after response acceptance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests/{request_id}/close": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "closeRequest",
+        "summary": "Close response collection",
+        "description": "Host-only. Transitions an open request to closed without changing response visibility or disclosing hidden content. Closing a closed request is idempotent. Revealed or cancelled requests return 409 request_state_invalid. Success returns the requester-specific RequestView.",
+        "responses": {
+          "200": {
+            "description": "Request view after collection closure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests/{request_id}/reveal": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "revealRequest",
+        "summary": "Reveal request responses atomically",
+        "description": "Host-only. Uses host table authority regardless of whether the host is a recipient or observer. Atomically transitions an open or closed request to terminal revealed, stops collection and publishes submitted responses according to the response visibility mode. Revealing a revealed request is idempotent; a cancelled request returns 409 request_state_invalid. No winner or outcome is computed. Success returns the requester-specific RequestView.",
+        "responses": {
+          "200": {
+            "description": "Request view after atomic reveal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/v3/tables/{table_id}/requests/{request_id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/TableId"
+        },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "requests"
+        ],
+        "operationId": "cancelRequest",
+        "summary": "Cancel a request without disclosure",
+        "description": "Host-only. Transitions an open or closed request to terminal cancelled without disclosing hidden response content. Cancelling a cancelled request is idempotent; a revealed request returns 409 request_state_invalid. Success returns the requester-specific RequestView.",
+        "responses": {
+          "200": {
+            "description": "Request view after cancellation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Opaque server-issued session token. Provider-specific acquisition happens at the integration boundary and is outside this wire contract."
+      }
+    },
+    "parameters": {
+      "TableId": {
+        "name": "table_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "RequestId": {
+        "name": "request_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "InvitationId": {
+        "name": "invitation_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "ParticipantId": {
+        "name": "participant_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request, schema violation, unsupported value, invalid field or invalid response content.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid or expired bearer token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Authenticated principal lacks table membership, host permission or explicit recipient authorization.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Unknown resource or invitation token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Request conflicts with current table or request state. The error details include a stable reason.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Identifier": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Opaque identifier or token string. Callers must not parse its contents."
+      },
+      "TableMember": {
+        "type": "object",
+        "required": [
+          "participant_id",
+          "role"
+        ],
+        "properties": {
+          "participant_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "host",
+              "member"
+            ],
+            "description": "Table role. host is the table creator and authority role; clients mark the host member entry as [Host] in member lists. Presentation marker only: it creates no additional role and does not change authority or recipient status."
+          }
+        }
+      },
+      "TableName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^\\S(?:[^\\u0000-\\u001F\\u007F]*\\S)?$",
+        "description": "Editable table display name. Must be 1 to 64 characters, contain at least one non-whitespace character, have no leading or trailing whitespace, and contain no control characters. Parentheses around the public identifier are presentation, not part of the name."
+      },
+      "PublicTableId": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Immutable, non-secret public table identifier or its stable short form, used to correlate a table across display labels and invitation links (for example A7F2). Stable for the table lifetime and unchanged by rename. Independent of invitation and session tokens and never used for authorization. Clients must treat it as opaque."
+      },
+      "TableView": {
+        "type": "object",
+        "required": [
+          "table_id",
+          "name",
+          "public_id",
+          "status",
+          "host_id",
+          "members"
+        ],
+        "properties": {
+          "table_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/TableName"
+          },
+          "public_id": {
+            "$ref": "#/components/schemas/PublicTableId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "host_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "members": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/TableMember"
+            },
+            "description": "Host first, then other members in join order."
+          }
+        },
+        "description": "Table view. Clients render the editable name with the immutable public identifier in parentheses, for example Table (A7F2) initially and Friday Games (A7F2) after rename, including in listings; parentheses are presentation, not part of name."
+      },
+      "TableList": {
+        "type": "object",
+        "required": [
+          "tables"
+        ],
+        "properties": {
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableView"
+            },
+            "description": "Open tables in which the caller currently has membership, in table creation order (oldest first). Includes host memberships regardless of recipient status; excludes closed tables, other users' tables and departed memberships."
+          }
+        }
+      },
+      "RenameTableRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/TableName"
+          }
+        },
+        "description": "Host-only rename request. Renaming does not change identity, public identifier, membership, invitations or requests."
+      },
+      "Invitation": {
+        "type": "object",
+        "required": [
+          "invitation_id",
+          "table_id",
+          "token"
+        ],
+        "properties": {
+          "invitation_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "table_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "InvitationList": {
+        "type": "object",
+        "required": [
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            },
+            "description": "Active invitations in creation order."
+          }
+        }
+      },
+      "AcceptInvitationRequest": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "FieldType": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "x-known-values": [
+          "single_choice",
+          "free_text"
+        ],
+        "description": "Typed request input field discriminator. Known version 3 values are single_choice and free_text; future compatible releases may add field types with the same identifier shape. Clients must handle unknown field types safely without misinterpreting them as known types."
+      },
+      "FieldKey": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "description": "Stable field key used in request field definitions and as the response content object key. Keys are unique within a request."
+      },
+      "ChoiceValue": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "description": "Stable option value returned in a single-choice response. Values are unique within the field."
+      },
+      "FieldLabel": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^\\S(?:[^\\u0000-\\u001F\\u007F]*\\S)?$",
+        "description": "Human-readable non-empty label shown for a field or option; trimmed, 1 to 200 characters, no control characters."
+      },
+      "RequestTitle": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^\\S(?:[^\\u0000-\\u001F\\u007F]*\\S)?$",
+        "description": "Self-contained request title shown to recipients; trimmed, 1 to 200 characters, no control characters."
+      },
+      "RequestContent": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "description": "Self-contained human-readable request prompt or description sufficient for a recipient without profile, game or round knowledge."
+      },
+      "ChoiceOption": {
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "value": {
+            "$ref": "#/components/schemas/ChoiceValue"
+          },
+          "label": {
+            "$ref": "#/components/schemas/FieldLabel"
+          }
+        },
+        "description": "One option of a single-choice field. Option values are unique within the field."
+      },
+      "SingleChoiceField": {
+        "type": "object",
+        "required": [
+          "type",
+          "key",
+          "label",
+          "options"
+        ],
+        "properties": {
+          "type": {
+            "const": "single_choice"
+          },
+          "key": {
+            "$ref": "#/components/schemas/FieldKey"
+          },
+          "label": {
+            "$ref": "#/components/schemas/FieldLabel"
+          },
+          "options": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/ChoiceOption"
+            },
+            "description": "At least two options with unique values."
+          }
+        },
+        "description": "Single-choice input field definition. The response value for this key must equal one declared option value."
+      },
+      "FreeTextField": {
+        "type": "object",
+        "required": [
+          "type",
+          "key",
+          "label",
+          "max_length"
+        ],
+        "properties": {
+          "type": {
+            "const": "free_text"
+          },
+          "key": {
+            "$ref": "#/components/schemas/FieldKey"
+          },
+          "label": {
+            "$ref": "#/components/schemas/FieldLabel"
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum allowed response string length in characters."
+          }
+        },
+        "description": "Free-text input field definition. The response value for this key must be a string of at least 1 and at most max_length characters."
+      },
+      "RequestField": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SingleChoiceField"
+          },
+          {
+            "$ref": "#/components/schemas/FreeTextField"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "single_choice": "#/components/schemas/SingleChoiceField",
+            "free_text": "#/components/schemas/FreeTextField"
+          }
+        },
+        "description": "Typed request input field selected by the explicit field type discriminator."
+      },
+      "RequestStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "revealed",
+          "cancelled"
+        ],
+        "description": "Generic request lifecycle status. open accepts responses; closed stops collection without changing visibility; revealed is terminal normal completion publishing responses per visibility; cancelled is terminal without disclosing hidden response content."
+      },
+      "ResponseVisibility": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "x-known-values": [
+          "hidden_until_reveal",
+          "host_visible"
+        ],
+        "description": "Response visibility mode. hidden_until_reveal keeps response content private to its submitter until explicit reveal; host_visible lets the host read submitted content immediately while other recipients see only their own until reveal. Future compatible releases may add visibility modes; clients must fail closed for unknown modes."
+      },
+      "RecipientList": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/components/schemas/Identifier"
+        },
+        "description": "Explicit authorized recipient participant identifiers. Must be unique current table members; may include or exclude the host. Returned in table membership order (host first when included, then ordinary members in join order)."
+      },
+      "ResponseContent": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "JSON object keyed by the request field keys. In version 3 every declared field value is a string: a declared single-choice option value or a free-text string within max_length. Composite field values are reserved for future compatible field types. Servers validate exact keys and field constraints."
+      },
+      "NullableResponseContent": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ResponseContent"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ResponseEntry": {
+        "type": "object",
+        "required": [
+          "participant_id",
+          "responded",
+          "content"
+        ],
+        "properties": {
+          "participant_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "responded": {
+            "type": "boolean",
+            "description": "Whether the recipient has an accepted response. Visible to all authorized readers in every status without revealing hidden content."
+          },
+          "content": {
+            "$ref": "#/components/schemas/NullableResponseContent",
+            "description": "Response content filtered by the request response visibility rules; null when not submitted or not visible to the requester."
+          }
+        },
+        "description": "Per-recipient response state aligned with RequestView.recipients."
+      },
+      "YouView": {
+        "type": "object",
+        "required": [
+          "participant_id",
+          "is_recipient",
+          "responded"
+        ],
+        "properties": {
+          "participant_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "is_recipient": {
+            "type": "boolean"
+          },
+          "responded": {
+            "type": "boolean"
+          }
+        },
+        "description": "Requester identity and recipient status within the request."
+      },
+      "RequestView": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "table_id",
+          "title",
+          "content",
+          "fields",
+          "recipients",
+          "response_visibility",
+          "status",
+          "you",
+          "responses"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "table_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "title": {
+            "$ref": "#/components/schemas/RequestTitle"
+          },
+          "content": {
+            "$ref": "#/components/schemas/RequestContent"
+          },
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/RequestField"
+            },
+            "description": "Ordered typed input field definitions with unique keys. Contains no mandatory game, profile or player discriminator."
+          },
+          "recipients": {
+            "$ref": "#/components/schemas/RecipientList"
+          },
+          "response_visibility": {
+            "$ref": "#/components/schemas/ResponseVisibility"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RequestStatus"
+          },
+          "you": {
+            "$ref": "#/components/schemas/YouView"
+          },
+          "responses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ResponseEntry"
+            },
+            "description": "Per-recipient entries aligned with recipients, filtered for the authenticated requester under the response visibility rules. Contains no computed winner or outcome."
+          }
+        },
+        "description": "Recipient-specific generic request view. Contains no mandatory game, session, player or profile discriminator and no computed outcome."
+      },
+      "RequestSummary": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "table_id",
+          "title",
+          "status",
+          "response_visibility",
+          "recipient_ids"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "table_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "title": {
+            "$ref": "#/components/schemas/RequestTitle"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RequestStatus"
+          },
+          "response_visibility": {
+            "$ref": "#/components/schemas/ResponseVisibility"
+          },
+          "recipient_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "description": "Explicit authorized recipient participant identifiers in table membership order."
+          }
+        },
+        "description": "Generic request summary without response content."
+      },
+      "RequestList": {
+        "type": "object",
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestSummary"
+            },
+            "description": "Readable requests in creation order (oldest first). Host sees every request; ordinary members see requests where they are explicit recipients."
+          }
+        }
+      },
+      "CreateRequestRequest": {
+        "type": "object",
+        "required": [
+          "title",
+          "content",
+          "fields",
+          "recipients",
+          "response_visibility"
+        ],
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/RequestTitle"
+          },
+          "content": {
+            "$ref": "#/components/schemas/RequestContent"
+          },
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/RequestField"
+            },
+            "description": "Typed field definitions with unique keys."
+          },
+          "recipients": {
+            "$ref": "#/components/schemas/RecipientList"
+          },
+          "response_visibility": {
+            "$ref": "#/components/schemas/ResponseVisibility"
+          }
+        },
+        "description": "Host-only generic request creation. Recipients are explicit current table members; no implicit enrollment or later participant enrollment exists."
+      },
+      "SubmitResponseRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/ResponseContent"
+          }
+        },
+        "description": "Response submission from an explicit authenticated recipient. content must contain exactly the declared request field keys with valid values."
+      },
+      "ErrorCode": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "x-known-values": [
+          "invalid_request",
+          "unauthenticated",
+          "not_a_member",
+          "not_host",
+          "not_a_recipient",
+          "not_found",
+          "conflict"
+        ],
+        "description": "Extensible error code identifier. Known version 3 values are listed in x-known-values; future compatible releases may add codes matching this pattern. Clients must handle unknown codes safely using HTTP status and known semantics."
+      },
+      "ConflictReason": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "x-known-values": [
+          "table_closed",
+          "request_state_invalid",
+          "response_locked",
+          "host_must_close"
+        ],
+        "description": "Extensible conflict reason identifier. Required in error.details.reason whenever error.code is conflict. Known version 3 values are listed in x-known-values; future compatible releases may add reasons matching this pattern and clients must handle unknown reasons safely."
+      },
+      "ErrorDetails": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/ConflictReason",
+            "description": "Required when error.code is conflict; may be any future-compatible reason identifier otherwise left open for additive details."
+          }
+        },
+        "description": "Additive error details. Unknown detail fields must be ignored by clients."
+      },
+      "ErrorObject": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "details": {
+            "$ref": "#/components/schemas/ErrorDetails"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "code": {
+                  "const": "conflict"
+                }
+              },
+              "required": [
+                "code"
+              ]
+            },
+            "then": {
+              "required": [
+                "details"
+              ],
+              "properties": {
+                "details": {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorObject"
+          }
+        }
+      },
+      "ProtocolInfo": {
+        "type": "object",
+        "required": [
+          "wire_version",
+          "contract_version",
+          "field_types",
+          "response_visibilities"
+        ],
+        "properties": {
+          "wire_version": {
+            "type": "integer",
+            "const": 3
+          },
+          "contract_version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+          },
+          "field_types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FieldType"
+            },
+            "description": "Typed input field discriminators supported by the server. Clients must tolerate additional field types in future compatible releases."
+          },
+          "response_visibilities": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ResponseVisibility"
+            },
+            "description": "Response visibility modes supported by the server. Clients must fail closed for an unknown mode."
+          }
+        }
+      }
+    }
+  }
+}

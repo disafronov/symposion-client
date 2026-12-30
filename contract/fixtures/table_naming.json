@@ -1,0 +1,457 @@
+{
+  "fixture_version": 1,
+  "kind": "scenario",
+  "description": "Persistent editable table names, immutable public table identifiers, host-only rename operation, validation and closed-table errors.",
+  "actors": {
+    "host": {
+      "participant_id": "pt-host",
+      "token": "tok-host"
+    },
+    "alice": {
+      "participant_id": "pt-alice",
+      "token": "tok-alice"
+    },
+    "dave": {
+      "participant_id": "pt-dave",
+      "token": "tok-dave"
+    }
+  },
+  "steps": [
+    {
+      "name": "host creates table with default name and public identifier",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Table",
+          "public_id": "A7F2",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host renames open table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body_schema": "RenameTableRequest",
+        "body": {
+          "name": "Friday Games"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Friday Games",
+          "public_id": "A7F2",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "renaming to the same name is idempotent",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body_schema": "RenameTableRequest",
+        "body": {
+          "name": "Friday Games"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Friday Games",
+          "public_id": "A7F2",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host creates invitation after rename",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/invitations"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "Invitation",
+        "body": {
+          "invitation_id": "inv-naming",
+          "table_id": "tbl-naming",
+          "token": "invite-token-naming"
+        }
+      }
+    },
+    {
+      "name": "alice accepts invitation and sees renamed table",
+      "actor": "alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/invitations/accept",
+        "body_schema": "AcceptInvitationRequest",
+        "body": {
+          "token": "invite-token-naming"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Friday Games",
+          "public_id": "A7F2",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-alice",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "non-host member cannot rename table",
+      "actor": "alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": "Alice Games"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "not_host",
+            "message": "Only the table host may perform this operation."
+          }
+        }
+      }
+    },
+    {
+      "name": "non-member cannot rename table",
+      "actor": "dave",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": "Dave Games"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "not_a_member",
+            "message": "Requester is not a member of this table."
+          }
+        }
+      }
+    },
+    {
+      "name": "empty table name is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": ""
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "missing table name is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {}
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "whitespace-only table name is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": "   "
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "table name with leading or trailing whitespace is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": " Friday Games "
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "table name with a control character is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": "Friday\nGames"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "table name longer than 64 characters is rejected",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body": {
+          "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "invalid_request",
+            "message": "The request body does not satisfy the schema."
+          }
+        }
+      }
+    },
+    {
+      "name": "host creates second table with default name",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming-2",
+          "name": "Table",
+          "public_id": "B8C3",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate table names are allowed",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming-2/rename",
+        "body_schema": "RenameTableRequest",
+        "body": {
+          "name": "Friday Games"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming-2",
+          "name": "Friday Games",
+          "public_id": "B8C3",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host closes renamed table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/close"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Friday Games",
+          "public_id": "A7F2",
+          "status": "closed",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-alice",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "member reads closed table with preserved name",
+      "actor": "alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables/tbl-naming"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-naming",
+          "name": "Friday Games",
+          "public_id": "A7F2",
+          "status": "closed",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-alice",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "closed table cannot be renamed",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-naming/rename",
+        "body_schema": "RenameTableRequest",
+        "body": {
+          "name": "After Close"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "conflict",
+            "message": "Mutation is not allowed on a closed table.",
+            "details": {
+              "reason": "table_closed"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
