@@ -3,10 +3,18 @@ GDLINT ?= gdlint
 GDFORMAT ?= gdformat
 PYTHON ?= python3
 
-.PHONY: help import format format-check lint test build check-export check all clean
+.PHONY: help contract-metadata contract-check import format format-check lint test build check-export check all clean
 
 help: ## List available targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "%-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+contract-metadata: ## Generate wire metadata from the pinned contract
+	$(PYTHON) scripts/generate_contract_metadata.py
+
+contract-check: ## Verify pinned contract metadata, fixtures and profile consistency
+	$(PYTHON) scripts/generate_contract_metadata.py --check
+	$(PYTHON) tests/check_contract_metadata.py
+	$(PYTHON) contract/scripts/validate_fixtures.py
 
 import: ## Import the Godot project and refresh the class cache
 	$(GODOT) --headless --path . --editor --import
@@ -32,7 +40,7 @@ build: import ## Export the Godot Web client into dist/
 check-export: build ## Verify the exported Web payload
 	$(PYTHON) tests/check_export.py
 
-check: format-check lint test ## Run formatting, lint and tests
+check: contract-check format-check lint test ## Run contract, formatting, lint and tests
 
 all: check build check-export ## Run checks and produce the Web export
 

@@ -1,0 +1,608 @@
+{
+  "fixture_version": 1,
+  "kind": "scenario",
+  "description": "Authenticated My tables listing for host, members and unrelated users, deterministic creation order, empty list, open-request listing stability, leave and close exclusion and table isolation.",
+  "actors": {
+    "host": {
+      "participant_id": "pt-host",
+      "token": "tok-host"
+    },
+    "alice": {
+      "participant_id": "pt-alice",
+      "token": "tok-alice"
+    },
+    "bob": {
+      "participant_id": "pt-bob",
+      "token": "tok-bob"
+    },
+    "dave": {
+      "participant_id": "pt-dave",
+      "token": "tok-dave"
+    }
+  },
+  "steps": [
+    {
+      "name": "unauthenticated table listing is rejected",
+      "actor": null,
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 401,
+        "schema": "ErrorEnvelope",
+        "body": {
+          "error": {
+            "code": "unauthenticated",
+            "message": "A valid bearer token is required."
+          }
+        }
+      }
+    },
+    {
+      "name": "host starts with empty table list",
+      "actor": "host",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": []
+        }
+      }
+    },
+    {
+      "name": "unrelated authenticated user has empty table list",
+      "actor": "dave",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": []
+        }
+      }
+    },
+    {
+      "name": "host creates first table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-list",
+          "name": "Table",
+          "public_id": "C3D4",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host creates second table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-list-2",
+          "name": "Table",
+          "public_id": "D4E5",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host lists own tables in creation order",
+      "actor": "host",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list",
+              "name": "Table",
+              "public_id": "C3D4",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                }
+              ]
+            },
+            {
+              "table_id": "tbl-list-2",
+              "name": "Table",
+              "public_id": "D4E5",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host creates invitation for first table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-list/invitations"
+      },
+      "expect": {
+        "status": 201,
+        "schema": "Invitation",
+        "body": {
+          "invitation_id": "inv-list",
+          "table_id": "tbl-list",
+          "token": "invite-token-list"
+        }
+      }
+    },
+    {
+      "name": "alice accepts invitation",
+      "actor": "alice",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/invitations/accept",
+        "body_schema": "AcceptInvitationRequest",
+        "body": {
+          "token": "invite-token-list"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-list",
+          "name": "Table",
+          "public_id": "C3D4",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-alice",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "bob accepts invitation",
+      "actor": "bob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/invitations/accept",
+        "body_schema": "AcceptInvitationRequest",
+        "body": {
+          "token": "invite-token-list"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-list",
+          "name": "Table",
+          "public_id": "C3D4",
+          "status": "open",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-alice",
+              "role": "member"
+            },
+            {
+              "participant_id": "pt-bob",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "member alice lists only their table",
+      "actor": "alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list",
+              "name": "Table",
+              "public_id": "C3D4",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                },
+                {
+                  "participant_id": "pt-alice",
+                  "role": "member"
+                },
+                {
+                  "participant_id": "pt-bob",
+                  "role": "member"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "member bob lists only their table",
+      "actor": "bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list",
+              "name": "Table",
+              "public_id": "C3D4",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                },
+                {
+                  "participant_id": "pt-alice",
+                  "role": "member"
+                },
+                {
+                  "participant_id": "pt-bob",
+                  "role": "member"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "unrelated user still has empty table list",
+      "actor": "dave",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": []
+        }
+      }
+    },
+    {
+      "name": "host creates request at first table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-list/requests",
+        "body_schema": "CreateRequestRequest",
+        "body": {
+          "title": "Attendance",
+          "content": "Will you attend?",
+          "fields": [
+            {
+              "type": "single_choice",
+              "key": "answer",
+              "label": "Attendance",
+              "options": [
+                {
+                  "value": "yes",
+                  "label": "Yes"
+                },
+                {
+                  "value": "no",
+                  "label": "No"
+                }
+              ]
+            }
+          ],
+          "recipients": [
+            "pt-alice",
+            "pt-bob"
+          ],
+          "response_visibility": "hidden_until_reveal"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "schema": "RequestView",
+        "body": {
+          "request_id": "req-list",
+          "table_id": "tbl-list",
+          "title": "Attendance",
+          "content": "Will you attend?",
+          "fields": [
+            {
+              "type": "single_choice",
+              "key": "answer",
+              "label": "Attendance",
+              "options": [
+                {
+                  "value": "yes",
+                  "label": "Yes"
+                },
+                {
+                  "value": "no",
+                  "label": "No"
+                }
+              ]
+            }
+          ],
+          "recipients": [
+            "pt-alice",
+            "pt-bob"
+          ],
+          "response_visibility": "hidden_until_reveal",
+          "status": "open",
+          "you": {
+            "participant_id": "pt-host",
+            "is_recipient": false,
+            "responded": false
+          },
+          "responses": [
+            {
+              "participant_id": "pt-alice",
+              "responded": false,
+              "content": null
+            },
+            {
+              "participant_id": "pt-bob",
+              "responded": false,
+              "content": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host still lists both tables while request is open",
+      "actor": "host",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list",
+              "name": "Table",
+              "public_id": "C3D4",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                },
+                {
+                  "participant_id": "pt-alice",
+                  "role": "member"
+                },
+                {
+                  "participant_id": "pt-bob",
+                  "role": "member"
+                }
+              ]
+            },
+            {
+              "table_id": "tbl-list-2",
+              "name": "Table",
+              "public_id": "D4E5",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "alice leaves table",
+      "actor": "alice",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v3/tables/tbl-list/members/pt-alice"
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "name": "departed member no longer lists table",
+      "actor": "alice",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": []
+        }
+      }
+    },
+    {
+      "name": "remaining member still lists table",
+      "actor": "bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list",
+              "name": "Table",
+              "public_id": "C3D4",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                },
+                {
+                  "participant_id": "pt-bob",
+                  "role": "member"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host closes first table",
+      "actor": "host",
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/tables/tbl-list/close"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableView",
+        "body": {
+          "table_id": "tbl-list",
+          "name": "Table",
+          "public_id": "C3D4",
+          "status": "closed",
+          "host_id": "pt-host",
+          "members": [
+            {
+              "participant_id": "pt-host",
+              "role": "host"
+            },
+            {
+              "participant_id": "pt-bob",
+              "role": "member"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "closed table disappears from host listing",
+      "actor": "host",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": [
+            {
+              "table_id": "tbl-list-2",
+              "name": "Table",
+              "public_id": "D4E5",
+              "status": "open",
+              "host_id": "pt-host",
+              "members": [
+                {
+                  "participant_id": "pt-host",
+                  "role": "host"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "closed table disappears from member listing",
+      "actor": "bob",
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/tables"
+      },
+      "expect": {
+        "status": 200,
+        "schema": "TableList",
+        "body": {
+          "tables": []
+        }
+      }
+    }
+  ]
+}

@@ -4,10 +4,6 @@ extends RefCounted
 ## Runtime validation of `/api/v3` responses. Unknown fields are ignored so future
 ## compatible contract releases can add fields safely.
 
-const TABLE_STATUSES: Array[String] = ["open", "closed"]
-const MEMBER_ROLES: Array[String] = ["host", "member"]
-const REQUEST_STATUSES: Array[String] = ["open", "closed", "revealed", "cancelled"]
-const RESPONSE_VISIBILITIES: Array[String] = ["hidden_until_reveal", "host_visible"]
 const IDENTIFIER_PATTERN := "^[a-z][a-z0-9_]*$"
 const TABLE_NAME_MAX_LENGTH := 64
 const REQUEST_TITLE_MAX_LENGTH := 200
@@ -199,7 +195,7 @@ static func expect_table_view(value: Variant) -> Dictionary:
 		or public_id == ""
 		or host_id == ""
 		or typeof(status) != TYPE_STRING
-		or not TABLE_STATUSES.has(status)
+		or not ContractMetadata.TABLE_STATUSES.has(status)
 	):
 		return _invalid("table")
 	if not record.has("members") or typeof(record.get("members")) != TYPE_ARRAY:
@@ -214,7 +210,11 @@ static func expect_table_view(value: Variant) -> Dictionary:
 		var member_record: Dictionary = member_value
 		var participant_id := _id_field(member_record, "participant_id")
 		var role: Variant = member_record.get("role")
-		if participant_id == "" or typeof(role) != TYPE_STRING or not MEMBER_ROLES.has(role):
+		if (
+			participant_id == ""
+			or typeof(role) != TYPE_STRING
+			or not ContractMetadata.MEMBER_ROLES.has(role)
+		):
 			return _invalid("table")
 		var member := {"participant_id": participant_id, "role": String(role)}
 		if member_record.has("display_name"):
@@ -392,7 +392,7 @@ static func expect_request_view(value: Variant) -> Dictionary:
 		or not is_valid_request_content(content_value)
 		or not is_valid_response_visibility(visibility)
 		or typeof(status) != TYPE_STRING
-		or not REQUEST_STATUSES.has(status)
+		or not ContractMetadata.REQUEST_STATUSES.has(status)
 	):
 		return _invalid("request")
 	var fields_checked := _expect_request_fields(record.get("fields"))
@@ -489,7 +489,7 @@ static func expect_request_summary(value: Variant) -> Dictionary:
 		or not is_valid_request_title(title_value)
 		or not is_valid_response_visibility(visibility)
 		or typeof(status) != TYPE_STRING
-		or not REQUEST_STATUSES.has(status)
+		or not ContractMetadata.REQUEST_STATUSES.has(status)
 	):
 		return _invalid("request list")
 	if typeof(record.get("recipient_ids")) != TYPE_ARRAY or record.get("recipient_ids").is_empty():
