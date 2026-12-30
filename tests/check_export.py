@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import sys
 
@@ -30,7 +31,11 @@ REQUIRED_PCK_ENTRIES = (
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
-    dist = root / "dist"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("dist", nargs="?", type=Path, default=root / "dist")
+    parser.add_argument("--packaged", action="store_true")
+    args = parser.parse_args()
+    dist = args.dist
     errors: list[str] = []
     for name in REQUIRED_FILES:
         path = dist / name
@@ -40,7 +45,10 @@ def main() -> int:
     if index.is_file():
         html = index.read_text(encoding="utf-8")
         positions: list[int] = []
-        for needle in REQUIRED_HTML:
+        required_html = REQUIRED_HTML
+        if args.packaged:
+            required_html = REQUIRED_HTML[:2] + ('src="qrcode.js"', 'src="symposion.js"')
+        for needle in required_html:
             position = html.find(needle)
             if position < 0:
                 errors.append(f"index.html is missing integration script {needle}")
