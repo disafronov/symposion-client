@@ -7,13 +7,27 @@ container=$(docker run -d -p 127.0.0.1::8080 \
 tmp=$(mktemp -d)
 cleanup() {
     rc=$?
-    if (( rc != 0 )); then docker logs "$container" || true; fi
+    if (( rc != 0 )); then docker inspect "$container" || true; docker logs "$container" || true; fi
     docker rm -f "$container" >/dev/null || true
     rm -rf "$tmp"
 }
 trap cleanup EXIT
 url="http://$(docker port "$container" 8080/tcp)"
-curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 "$url/healthz"
+deadline=$((SECONDS + 120))
+while :; do
+    status=$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$container")
+    case "$status" in
+        "running healthy") break ;;
+        "running starting") ;;
+        *) echo "Container not ready: $status" >&2; exit 1 ;;
+    esac
+    if (( SECONDS >= deadline )); then
+        echo "Timed out waiting for container health" >&2
+        exit 1
+    fi
+    sleep 1
+done
+curl -fsS "$url/healthz"
 curl -fsS -D "$tmp/headers" "$url/" -o "$tmp/loader"
 grep -qi '^Cache-Control: no-store' "$tmp/headers"
 asset=$(grep -oE '/assets/[0-9a-f]{64}/index\.html' "$tmp/loader")
