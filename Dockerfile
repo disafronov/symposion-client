@@ -19,9 +19,29 @@ RUN mkdir -p dist \
 COPY web/symposion.js web/vendor/qrcode.js ./dist/
 
 # Precompress large Web export assets; retain originals for clients without gzip.
-COPY docker/package-web.sh /tmp/package-web.sh
-RUN sh /tmp/package-web.sh dist \
-    && gzip -9 -n -k dist/assets/*/index.wasm dist/assets/*/index.pck dist/assets/*/index.js
+RUN <<'PACKAGE'
+set -eu
+cd dist
+sed -i 's|src="/qrcode.js"|src="qrcode.js"|g; s|src="/symposion.js"|src="symposion.js"|g' index.html
+hash=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)
+mkdir -p "assets/$hash"
+find . -mindepth 1 -maxdepth 1 ! -name assets -exec mv -t "assets/$hash" -- {} +
+cat > index.html <<EOF
+<!doctype html>
+<meta charset="utf-8">
+<title>Symposion</title>
+<script>
+const target = new URL("/assets/$hash/index.html", location.origin);
+target.search = location.search;
+if (location.pathname !== "/" && location.pathname !== "/index.html") {
+    target.searchParams.set("__symposion_route", location.pathname);
+}
+target.hash = location.hash;
+location.replace(target.href);
+</script>
+EOF
+gzip -9 -n -k assets/*/index.wasm assets/*/index.pck assets/*/index.js
+PACKAGE
 
 # Serve the static Web export with nginx as an unprivileged user; runtime
 # configuration is generated from environment variables by the entrypoint.
@@ -32,11 +52,14 @@ LABEL org.opencontainers.image.title="symposion-client" \
       org.opencontainers.image.source="https://github.com/disafronov/symposion-client" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-COPY docker/nginx.conf /etc/nginx/conf.d/symposion.conf
-COPY docker/compression.conf /etc/nginx/conf.d/compression.conf
-COPY docker/security-headers.conf /etc/nginx/security-headers.conf
+ENV SYMPOSION_SERVER_URL="" \
+    SYMPOSION_TELEGRAM_APP_URL="" \
+    NGINX_ENVSUBST_OUTPUT_DIR=/tmp \
+    NGINX_ENVSUBST_FILTER="^SYMPOSION_(SERVER_URL|TELEGRAM_APP_URL)$"
+
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/config.js.template /etc/nginx/templates/config.js.template
 COPY --from=build /src/dist /usr/share/nginx/html
-COPY --chmod=755 docker/entrypoint.sh /docker-entrypoint.d/40-symposion-config.sh
 
 USER 101
 EXPOSE 8080
