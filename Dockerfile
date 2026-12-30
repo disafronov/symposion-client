@@ -8,6 +8,7 @@ WORKDIR /src
 
 COPY project.godot export_presets.cfg ./
 COPY src ./src
+COPY profiles ./profiles
 RUN mkdir -p dist \
     && godot --headless --path . --editor --import \
     && godot --headless --path . --export-release "Web" dist/index.html \
