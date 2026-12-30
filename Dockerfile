@@ -18,12 +18,18 @@ RUN mkdir -p dist \
     && test -s dist/index.pck
 
 COPY web/symposion.js web/vendor/qrcode.js ./dist/
+COPY web/recovery.html /tmp/recovery.html
 
 # Precompress large Web export assets; retain originals for clients without gzip.
 RUN <<'PACKAGE'
 set -eu
 cd dist
 sed -i 's|src="/qrcode.js"|src="qrcode.js"|g; s|src="/symposion.js"|src="symposion.js"|g' index.html
+# Insert recovery before any external scripts; retain Godot's native download retries.
+grep -q '<head>' index.html
+grep -q "setStatusMode('hidden');" index.html
+sed -i '/<head>/r /tmp/recovery.html' index.html
+sed -i "s/setStatusMode('hidden');/window.symposionLoaded(); setStatusMode('hidden');/" index.html
 hash=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f 1)
 mkdir -p "assets/$hash"
 find . -mindepth 1 -maxdepth 1 ! -name assets -exec mv -t "assets/$hash" -- {} +
@@ -41,6 +47,14 @@ target.hash = location.hash;
 location.replace(target.href);
 </script>
 EOF
+cat > unavailable.html <<'EOF'
+<!doctype html>
+<meta charset="utf-8">
+<title>Symposion</title>
+<body>Updating Symposion...</body>
+EOF
+cat /tmp/recovery.html >> unavailable.html
+echo '<script>window.symposionRecover();</script>' >> unavailable.html
 gzip -9 -n -k assets/*/index.wasm assets/*/index.pck assets/*/index.js
 PACKAGE
 
