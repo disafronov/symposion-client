@@ -54,7 +54,7 @@ func _bob_telegram_bridge(path: String = "/", start_param: String = "") -> Brows
 func _accept_request_count(fake: Object) -> int:
 	var count := 0
 	for request: Dictionary in fake.requests:
-		if str(request.get("url", "")).ends_with("/v3/invitations/accept"):
+		if str(request.get("url", "")).ends_with("/api/v3/invitations/accept"):
 			count += 1
 	return count
 
@@ -63,10 +63,10 @@ func _setup_table(
 	fake: Object, host_id: String = "pt-alice", members: Array = ["pt-bob", "pt-carol"]
 ) -> Dictionary:
 	var host_token: String = fake.token_for(host_id)
-	var table_result: ContractResult = fake.api("POST", "/v3/tables", host_token)
+	var table_result: ContractResult = fake.api("POST", "/api/v3/tables", host_token)
 	var table_id := str(table_result.data.get("table_id", ""))
 	var invite_result: ContractResult = fake.api(
-		"POST", "/v3/tables/%s/invitations" % table_id, host_token
+		"POST", "/api/v3/tables/%s/invitations" % table_id, host_token
 	)
 	var token := str(invite_result.data.get("token", ""))
 	for member_id: Variant in members:
@@ -74,7 +74,7 @@ func _setup_table(
 			fake
 			. api(
 				"POST",
-				"/v3/invitations/accept",
+				"/api/v3/invitations/accept",
 				fake.token_for(str(member_id)),
 				{"token": token},
 			)
@@ -117,7 +117,7 @@ func test_authenticates_with_channel_and_shows_home() -> void:
 	assert_eq(auth.authenticate_calls, ["init-alice"])
 	assert_eq(str(app.session.get("access_token", "")), "token-pt-alice")
 	assert_ne(bridge.storage_get(SessionStore.STORAGE_KEY), "")
-	assert_eq(fake.requests[0].url, "https://server.test/v3/protocol")
+	assert_eq(fake.requests[0].url, "https://server.test/api/v3/protocol")
 	assert_eq(fake.requests[0].token, "")
 
 
@@ -163,7 +163,7 @@ func test_rejects_incompatible_protocol_and_missing_capabilities() -> void:
 	assert_eq(incompatible_app.screen_kind, "fatal")
 	assert_eq(incompatible_app.screen_title, "Incompatible server protocol")
 	assert_eq(incompatible_fake.requests.size(), 1)
-	assert_eq(incompatible_fake.requests[0].url, "https://server.test/v3/protocol")
+	assert_eq(incompatible_fake.requests[0].url, "https://server.test/api/v3/protocol")
 
 	var missing_field_env := _make_app()
 	var missing_field_app: SymposionApp = missing_field_env.app
@@ -191,7 +191,7 @@ func test_empty_server_url_uses_page_origin() -> void:
 	auth.result = FakeAuth.session_for("pt-alice", "Alice")
 	var app := SymposionApp.new(bridge, fake, auth)
 	await app.start()
-	assert_eq(fake.requests[0].url, "https://client.test/v3/protocol")
+	assert_eq(fake.requests[0].url, "https://client.test/api/v3/protocol")
 
 
 func test_configuration_error_is_fatal_without_requests() -> void:
@@ -221,7 +221,7 @@ func test_create_table_profile_requests_reveal_and_repeat() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -230,7 +230,7 @@ func test_create_table_profile_requests_reveal_and_repeat() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-carol"),
 			{"token": "invite-token-1"},
 		)
@@ -302,7 +302,7 @@ func test_manual_request_equivalent_and_host_visible() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -343,7 +343,7 @@ func test_host_participation_control_and_profile_constraints() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -352,7 +352,7 @@ func test_host_participation_control_and_profile_constraints() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-carol"),
 			{"token": "invite-token-1"},
 		)
@@ -408,7 +408,7 @@ func test_rename_and_member_profiles_on_refresh() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -526,7 +526,7 @@ func test_reconnect_loads_request_history_and_invitation() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -569,7 +569,7 @@ func test_stale_request_selection_and_poll_responses_are_discarded() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/tables/%s/requests" % table_id,
+			"/api/v3/tables/%s/requests" % table_id,
 			host_token,
 			_manual_payload(["pt-bob"], "host_visible"),
 		)
@@ -578,7 +578,7 @@ func test_stale_request_selection_and_poll_responses_are_discarded() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/tables/%s/requests" % table_id,
+			"/api/v3/tables/%s/requests" % table_id,
 			host_token,
 			_manual_payload(["pt-bob"], "host_visible"),
 		)
@@ -618,7 +618,7 @@ func test_unauthorized_clears_session_and_returns_to_auth() -> void:
 	await app.start()
 	await app.create_table()
 	assert_eq(app.screen_kind, "table")
-	fake.forced_failure_suffix = "/v3/tables/tbl-1"
+	fake.forced_failure_suffix = "/api/v3/tables/tbl-1"
 	fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
 	await app.poll()
 	assert_eq(app.screen_kind, "auth")
@@ -645,7 +645,7 @@ func test_conflict_reasons_poll_errors_and_refresh() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -685,7 +685,7 @@ func test_request_action_guards_and_errors() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -723,7 +723,7 @@ func test_member_leave_clears_context_only_after_success() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -758,7 +758,7 @@ func test_member_leave_and_host_close_table_flow() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -777,7 +777,7 @@ func test_member_leave_and_host_close_table_flow() -> void:
 			assert_eq(request_log.get("method"), "DELETE")
 			assert_eq(
 				request_log.get("url"),
-				"https://server.test/v3/tables/tbl-1/members/pt-bob",
+				"https://server.test/api/v3/tables/tbl-1/members/pt-bob",
 			)
 	assert_true(saw_delete)
 
@@ -805,7 +805,7 @@ func test_remote_table_closure_and_direct_closed_route_return_home() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -851,7 +851,7 @@ func test_inflight_poll_cannot_restore_closed_table() -> void:
 	gated.one_shot = true
 	app.poll()
 	await wait_for(func() -> bool: return gated.paused, "poll paused")
-	fake.api("POST", "/v3/tables/%s/close" % table_id, fake.token_for("pt-alice"))
+	fake.api("POST", "/api/v3/tables/%s/close" % table_id, fake.token_for("pt-alice"))
 	gated.release()
 	await wait_for(func() -> bool: return app.screen_kind == "home", "home after closure")
 	assert_eq(app.screen_message, SymposionApp.MESSAGE_TABLE_CLOSED)
@@ -869,7 +869,7 @@ func test_cancelling_request_keeps_users_on_open_table() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -917,14 +917,14 @@ func test_home_table_list_loading_empty_error_retry_and_auth_states() -> void:
 	assert_true(app.my_tables.is_empty())
 	var observed: Array = []
 	fake.before_response = func(method: String, url: String) -> void:
-		if method == "GET" and url.ends_with("/v3/tables"):
+		if method == "GET" and url.ends_with("/api/v3/tables"):
 			observed.append({"loading": app.my_tables_loading, "error": app.my_tables_error})
 	await app.refresh_my_tables()
 	assert_eq(observed.size(), 1)
 	assert_eq(observed[0].get("loading"), true)
 	assert_eq(observed[0].get("error"), "")
 	fake.before_response = Callable()
-	fake.forced_failure_suffix = "/v3/tables"
+	fake.forced_failure_suffix = "/api/v3/tables"
 	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
 	await app.refresh_my_tables()
 	assert_false(app.my_tables_loading)
@@ -933,7 +933,7 @@ func test_home_table_list_loading_empty_error_retry_and_auth_states() -> void:
 	assert_eq(app.screen_kind, "home")
 	fake.forced_failure = null
 	fake.forced_failure_suffix = ""
-	assert_true(fake.api("POST", "/v3/tables", fake.token_for("pt-alice")).ok)
+	assert_true(fake.api("POST", "/api/v3/tables", fake.token_for("pt-alice")).ok)
 	await app.refresh_my_tables()
 	assert_false(app.my_tables_loading)
 	assert_eq(app.my_tables_error, "")
@@ -943,7 +943,7 @@ func test_home_table_list_loading_empty_error_retry_and_auth_states() -> void:
 	var auth_app: SymposionApp = auth_env.app
 	var auth_fake = auth_env.fake
 	await auth_app.start()
-	auth_fake.forced_failure_suffix = "/v3/tables"
+	auth_fake.forced_failure_suffix = "/api/v3/tables"
 	auth_fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
 	await auth_app.refresh_my_tables()
 	assert_eq(auth_app.screen_kind, "auth")
@@ -964,7 +964,7 @@ func test_home_list_refreshes_after_leave_and_close() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -979,7 +979,7 @@ func test_home_list_refreshes_after_leave_and_close() -> void:
 	assert_eq(bob_app.screen_kind, "home")
 	assert_true(bob_app.my_tables.is_empty())
 	assert_eq(fake.requests[-1].method, "GET")
-	assert_eq(fake.requests[-1].url, "https://server.test/v3/tables")
+	assert_eq(fake.requests[-1].url, "https://server.test/api/v3/tables")
 
 	var host_env := _make_app()
 	var host_app: SymposionApp = host_env.app
@@ -998,9 +998,13 @@ func test_home_list_refreshes_after_leave_and_close() -> void:
 	var saw_refresh_after_close := false
 	for request: Dictionary in host_fake.requests:
 		var url := str(request.get("url", ""))
-		if url.ends_with("/v3/tables/tbl-1/close"):
+		if url.ends_with("/api/v3/tables/tbl-1/close"):
 			saw_close = true
-		elif saw_close and str(request.get("method", "")) == "GET" and url.ends_with("/v3/tables"):
+		elif (
+			saw_close
+			and str(request.get("method", "")) == "GET"
+			and url.ends_with("/api/v3/tables")
+		):
 			saw_refresh_after_close = true
 	assert_true(saw_close)
 	assert_true(saw_refresh_after_close)
@@ -1048,7 +1052,7 @@ func test_cross_account_session_reuse_is_prevented_with_shared_storage() -> void
 	assert_contains(bridge.storage_get(SessionStore.STORAGE_KEY), "pt-bob")
 	for index in range(request_start, fake.requests.size()):
 		var request: Dictionary = fake.requests[index]
-		if str(request.get("url", "")).contains("/v3/tables"):
+		if str(request.get("url", "")).contains("/api/v3/tables"):
 			assert_eq(str(request.get("token", "")), "token-pt-bob")
 	bridge.init_data = "init-alice"
 	var alice_again_env := _fake_app_for(bridge, fake, "init-alice", "pt-alice", "Alice")
@@ -1082,7 +1086,7 @@ func test_expired_init_data_discards_cached_session_without_reuse() -> void:
 	assert_true(app.table.is_empty())
 	assert_true(app.request.is_empty())
 	assert_eq(fake.requests.size(), 1)
-	assert_eq(fake.requests[0].url, "https://server.test/v3/protocol")
+	assert_eq(fake.requests[0].url, "https://server.test/api/v3/protocol")
 	for request: Dictionary in fake.requests:
 		assert_false(str(request.get("token", "")).contains("alice"))
 
@@ -1143,7 +1147,7 @@ func test_unauthorized_reauthentication_recovers_current_route() -> void:
 	await app.start()
 	await app.create_table()
 	assert_eq(app.screen_kind, "table")
-	fake.forced_failure_suffix = "/v3/tables/tbl-1"
+	fake.forced_failure_suffix = "/api/v3/tables/tbl-1"
 	fake.forced_failure = ContractResult.failure(401, "unauthenticated", "expired")
 	await app.poll()
 	assert_eq(app.screen_kind, "auth")
@@ -1230,7 +1234,7 @@ func test_reset_session_clears_state_and_ignores_inflight_poll() -> void:
 	await app.start()
 	assert_eq(app.screen_kind, "table")
 	assert_eq(app.table.get("status"), "open")
-	gated.gate_suffix = "/v3/tables/%s" % table_id
+	gated.gate_suffix = "/api/v3/tables/%s" % table_id
 	gated.one_shot = true
 	app.poll()
 	await wait_for(func() -> bool: return gated.paused, "poll paused")

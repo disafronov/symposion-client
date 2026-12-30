@@ -1,7 +1,7 @@
 class_name ContractClient
 extends RefCounted
 
-## Thin bearer-authenticated client for the Symposion `/v3` wire protocol.
+## Thin bearer-authenticated client for the Symposion `/api/v3` wire protocol.
 ## It never interprets Telegram data and never calculates outcomes.
 
 var _transport: Object

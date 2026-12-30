@@ -17,7 +17,7 @@ func _join_members(fake: Object, host_id: String, table_id: String, members: Arr
 			fake
 			. api(
 				"POST",
-				"/v3/tables/%s/invitations" % table_id,
+				"/api/v3/tables/%s/invitations" % table_id,
 				fake.token_for(host_id),
 			)
 		)
@@ -25,7 +25,7 @@ func _join_members(fake: Object, host_id: String, table_id: String, members: Arr
 			fake
 			. api(
 				"POST",
-				"/v3/invitations/accept",
+				"/api/v3/invitations/accept",
 				fake.token_for(str(member_id)),
 				{"token": str(invite.data.get("token", ""))},
 			)
@@ -77,7 +77,7 @@ func test_client_full_generic_request_flow_with_rps_profile() -> void:
 		protocol_result.data.get("response_visibilities"),
 		["hidden_until_reveal", "host_visible"],
 	)
-	assert_eq(fake.requests[0].url, "https://server.test/v3/protocol")
+	assert_eq(fake.requests[0].url, "https://server.test/api/v3/protocol")
 	assert_eq(fake.requests[0].method, "GET")
 	assert_eq(fake.requests[0].token, "")
 
@@ -89,7 +89,7 @@ func test_client_full_generic_request_flow_with_rps_profile() -> void:
 	assert_eq(table_result.data.get("host_id"), "pt-alice")
 	assert_eq(table_result.data.get("members")[0].get("role"), "host")
 	assert_eq(fake.requests[1].method, "POST")
-	assert_eq(fake.requests[1].url, "https://server.test/v3/tables")
+	assert_eq(fake.requests[1].url, "https://server.test/api/v3/tables")
 	assert_eq(fake.requests[1].token, "token-pt-alice")
 	assert_null(fake.requests[1].body)
 
@@ -124,7 +124,7 @@ func test_client_full_generic_request_flow_with_rps_profile() -> void:
 	assert_false(fake.requests[-1].body.has("game_type"))
 	assert_eq(
 		fake.requests[-1].url,
-		"https://server.test/v3/tables/tbl-1/requests",
+		"https://server.test/api/v3/tables/tbl-1/requests",
 	)
 
 	var host_list: ContractResult = await host.list_requests("tbl-1")
@@ -408,7 +408,7 @@ func test_table_name_validation_and_rename() -> void:
 	assert_eq(renamed.data.name, "Friday Games")
 	assert_eq(renamed.data.public_id, "A7F2")
 	assert_eq(fake.requests[-1].method, "POST")
-	assert_eq(fake.requests[-1].url, "https://server.test/v3/tables/tbl-1/rename")
+	assert_eq(fake.requests[-1].url, "https://server.test/api/v3/tables/tbl-1/rename")
 	assert_eq(fake.requests[-1].body, {"name": "Friday Games"})
 	assert_true((await host.rename_table("tbl-1", "Friday Games")).ok)
 
@@ -504,10 +504,10 @@ func test_client_encodes_path_identifiers() -> void:
 	var client := ContractClient.new(transport, "https://server.test")
 	await client.get_table("a/b")
 	await client.get_request("a/b", "r/1")
-	assert_eq(transport.requests[0].url, "https://server.test/v3/tables/a%2Fb")
+	assert_eq(transport.requests[0].url, "https://server.test/api/v3/tables/a%2Fb")
 	assert_eq(
 		transport.requests[1].url,
-		"https://server.test/v3/tables/a%2Fb/requests/r%2F1",
+		"https://server.test/api/v3/tables/a%2Fb/requests/r%2F1",
 	)
 
 
@@ -971,7 +971,7 @@ func test_table_authority_membership_and_closure() -> void:
 	assert_true(removed.ok)
 	assert_eq(removed.status, 204)
 	assert_eq(fake.requests[-1].method, "DELETE")
-	assert_eq(fake.requests[-1].url, "https://server.test/v3/tables/tbl-1/members/pt-bob")
+	assert_eq(fake.requests[-1].url, "https://server.test/api/v3/tables/tbl-1/members/pt-bob")
 	assert_eq(fake.requests[-1].token, "token-pt-bob")
 	assert_null(fake.requests[-1].body)
 	var former_member: ContractResult = await bob.get_table("tbl-1")
@@ -1003,7 +1003,7 @@ func test_table_authority_membership_and_closure() -> void:
 	assert_eq(closed.data.get("host_id"), "pt-alice")
 	assert_eq(closed.data.get("members").size(), 2)
 	assert_eq(fake.requests[-1].method, "POST")
-	assert_eq(fake.requests[-1].url, "https://server.test/v3/tables/tbl-1/close")
+	assert_eq(fake.requests[-1].url, "https://server.test/api/v3/tables/tbl-1/close")
 	assert_true((await host.close_table("tbl-1")).ok)
 
 	var history_revealed: ContractResult = await carol.get_request("tbl-1", "req-1")
@@ -1041,7 +1041,7 @@ func test_client_encodes_member_removal_path_and_delete_method() -> void:
 	assert_true(result.ok)
 	assert_eq(result.status, 204)
 	assert_eq(transport.requests[0].method, "DELETE")
-	assert_eq(transport.requests[0].url, "https://server.test/v3/tables/a%2Fb/members/p%2Ft")
+	assert_eq(transport.requests[0].url, "https://server.test/api/v3/tables/a%2Fb/members/p%2Ft")
 	assert_eq(transport.requests[0].token, "token-1")
 	assert_null(transport.requests[0].body)
 
@@ -1056,7 +1056,7 @@ func test_client_lists_my_open_tables_in_creation_order() -> void:
 	assert_true(empty_result.ok)
 	assert_eq(empty_result.data.get("tables"), [])
 	assert_eq(fake.requests[-1].method, "GET")
-	assert_eq(fake.requests[-1].url, "https://server.test/v3/tables")
+	assert_eq(fake.requests[-1].url, "https://server.test/api/v3/tables")
 	assert_eq(fake.requests[-1].token, "token-pt-alice")
 	assert_null(fake.requests[-1].body)
 
@@ -1137,7 +1137,7 @@ func test_table_list_validation_and_malformed_responses() -> void:
 	assert_true(listed.ok)
 	assert_eq(listed.data.tables.size(), 1)
 	assert_eq(transport.requests[0].method, "GET")
-	assert_eq(transport.requests[0].url, "https://server.test/v3/tables")
+	assert_eq(transport.requests[0].url, "https://server.test/api/v3/tables")
 	assert_eq(transport.requests[0].token, "token-1")
 	assert_null(transport.requests[0].body)
 

@@ -3,7 +3,7 @@ extends AuthChannel
 
 ## Telegram Mini App integration channel. It reads Telegram init data through
 ## the browser bridge and exchanges it at the deployment-specific auth endpoint
-## for an opaque bearer session. No Telegram data enters `/v3` payloads.
+## for an opaque bearer session. No Telegram data enters `/api/v3` payloads.
 
 const DEFAULT_AUTH_PATH := "/api/v1/auth/telegram"
 
