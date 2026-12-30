@@ -3,12 +3,12 @@ extends RefCounted
 
 ## Constants and small helpers for the published `/api/v3` wire protocol.
 
-const WIRE_VERSION := 3
-const WIRE_PATH := "/api/v3"
-const PINNED_CONTRACT_RELEASE := "3.0.0"
-const FIELD_TYPES: Array[String] = ["single_choice", "free_text"]
-const RESPONSE_VISIBILITIES: Array[String] = ["hidden_until_reveal", "host_visible"]
-const REQUEST_STATUSES: Array[String] = ["open", "closed", "revealed", "cancelled"]
+const WIRE_VERSION := ContractMetadata.WIRE_VERSION
+const WIRE_PATH := ContractMetadata.WIRE_PATH
+const PINNED_CONTRACT_RELEASE := ContractMetadata.PINNED_CONTRACT_RELEASE
+const FIELD_TYPES: Array[String] = ContractMetadata.FIELD_TYPES
+const RESPONSE_VISIBILITIES: Array[String] = ContractMetadata.RESPONSE_VISIBILITIES
+const REQUEST_STATUSES: Array[String] = ContractMetadata.REQUEST_STATUSES
 
 const CONFLICT_MESSAGES := {
 	"table_closed": "This table is closed.",

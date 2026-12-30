@@ -26,11 +26,15 @@ permissions, results, winners or outcomes locally.
   and QR rendering. `web/symposion.js` is browser plumbing, not an application
   runtime; `web/vendor/qrcode.js` is a bundled MIT QR encoder.
 - **Domain adapter** (`src/contract/`): consumes the published Symposion `/api/v3`
-  wire protocol (wire version 3, pinned published contract release `v3.0.0`,
-  contract version `3.0.0`). It validates `GET /api/v3/protocol`, validates
-  recipient replies, ignores unknown fields, tolerates future field types and
-  visibility identifiers safely, and maps error codes and conflict reasons. It
-  never sees Telegram data.
+  wire protocol (wire version 3, pinned contract dependency release `v4.0.0`,
+  contract version `3.0.0`). The pinned contract snapshot lives in `contract/`
+  and `src/contract/contract_metadata.gd` is generated from its OpenAPI
+  `ProtocolInfo.wire_version.const`, canonical `/api/v3/protocol` endpoint and
+  exact dependency release tag; the client has no runtime network dependency
+  for metadata. It validates `GET /api/v3/protocol`, validates recipient
+  replies, ignores unknown fields, tolerates future field types and visibility
+  identifiers safely, and maps error codes and conflict reasons. It never sees
+  Telegram data.
 - **Host profile tooling** (`src/profiles/profile_toolkit.gd`): generic
   host-side artifact loader and request composer. It loads declarative profile
   JSON files from `res://profiles` and validates `request_template`,
@@ -94,9 +98,9 @@ Routes: `/` (home table list and create table), `/join/<public_id>/<token>`
 
 ## Protocol behavior
 
-- The client implements wire protocol **version 3** (`/api/v3`) against published
-  contract release **`v3.0.0`** (contract version `3.0.0`), using the generic
-  table -> request -> response contract:
+- The client implements wire protocol **version 3** (`/api/v3`) against pinned
+  contract dependency release **`v4.0.0`** (contract version `3.0.0`), using
+  the generic table -> request -> response contract:
   - table roles are `host` and `member`; member lists mark the host as
     `[Host]`. The marker is presentation only. Each table view has an editable
     `name` (default `Table`) and an immutable non-secret `public_id` rendered as
@@ -313,14 +317,22 @@ Requires Godot 4.7.2 with Web export templates. GDScript tooling uses
 `ghcr.io/disafronov/godot-ci`.
 
 ```sh
-make import       # refresh Godot class cache
-make test         # run the GDScript test runner
-make format-check # gdformat --check
-make lint         # gdlint
-make build        # export Web build into dist/ and copy browser helpers
-make check-export # verify the exported Web payload and bundled profile
-make all          # checks + build + export verification
+make contract-metadata # regenerate src/contract/contract_metadata.gd
+make contract-check    # verify pinned metadata, fixtures and profile consistency
+make import            # refresh Godot class cache
+make test              # run the GDScript test runner
+make format-check      # gdformat --check
+make lint              # gdlint
+make build             # export Web build into dist/ and copy browser helpers
+make check-export      # verify the exported Web payload and bundled profile
+make all               # checks + build + export verification
 ```
+
+The pinned contract snapshot is under `contract/` (`contract/SOURCE.md`
+records the upstream release, commit and contents). Wire metadata is generated
+from `contract/protocol/openapi.json` and `contract/RELEASE`; `make check`
+verifies the generated module, fixtures, canonical protocol handshake and
+bundled profile against the pinned snapshot.
 
 Set `GODOT`, `GDLINT` and `GDFORMAT` when the tools are not on `PATH` (for
 example `uvx --from gdtoolkit==4.5.0 gdlint`).
@@ -333,7 +345,9 @@ The repository inherits the shared semantic-docker workflow
 The builder stage uses the pinned Godot CI image (`linux/amd64`) to export the
 Web build, then the runtime stage serves the static export with the unprivileged
 nginx image. The export and nginx containers remain separate from the
-authoritative server image.
+authoritative server image. `.github/workflows/check.yml` runs the pinned
+contract metadata checks together with `make all` on pull requests and `rc`/`main`
+pushes.
 
 Manual build and run:
 
@@ -352,6 +366,11 @@ eval path), cache-revalidation headers and no-store runtime configuration.
 
 `make test` runs the dependency-free Godot test runner (`tests/run_tests.gd`):
 
+- pinned contract metadata consistency: the generated `ContractMetadata`
+  module, OpenAPI `ProtocolInfo.wire_version.const`, canonical `/api/v3`
+  protocol endpoint and exact `v4.0.0` dependency release tag; contract fixtures
+  use canonical `/api/v3` paths with no legacy fixture path rewriting and the
+  canonical protocol discovery handshake matches the generated capabilities;
 - configuration validation, protocol versions, route/invite parsing including
   public table identifiers and legacy token-only links, and Telegram `startapp`
   payload encoding/validation for legacy and current payloads;
