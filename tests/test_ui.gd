@@ -67,17 +67,17 @@ func _button(ui: ClientUI, node_name: String) -> Button:
 
 func _setup_table(fake: Object, members: Array = ["pt-bob", "pt-carol"]) -> Dictionary:
 	var host_token: String = fake.token_for("pt-alice")
-	var table_result: ContractResult = fake.api("POST", "/v3/tables", host_token)
+	var table_result: ContractResult = fake.api("POST", "/api/v3/tables", host_token)
 	var table_id := str(table_result.data.get("table_id", ""))
 	var invite: ContractResult = fake.api(
-		"POST", "/v3/tables/%s/invitations" % table_id, host_token
+		"POST", "/api/v3/tables/%s/invitations" % table_id, host_token
 	)
 	for member_id: Variant in members:
 		(
 			fake
 			. api(
 				"POST",
-				"/v3/invitations/accept",
+				"/api/v3/invitations/accept",
 				fake.token_for(str(member_id)),
 				{"token": str(invite.data.get("token", ""))},
 			)
@@ -157,7 +157,7 @@ func test_home_table_list_states_roles_and_direct_navigation() -> void:
 	assert_eq(content.get_child_count(), 2)
 	assert_eq(content.get_child(1).get_child(0).name, "HomeCreateCard")
 
-	assert_true(fake.api("POST", "/v3/tables", fake.token_for("pt-alice")).ok)
+	assert_true(fake.api("POST", "/api/v3/tables", fake.token_for("pt-alice")).ok)
 	await app.refresh_my_tables()
 	var home_text := _text(ui)
 	assert_contains(home_text, "Table (A7F2)")
@@ -173,9 +173,9 @@ func test_home_table_list_states_roles_and_direct_navigation() -> void:
 
 	await app.navigate_home()
 	fake.before_response = func(method: String, url: String) -> void:
-		if method == "GET" and url.ends_with("/v3/tables"):
+		if method == "GET" and url.ends_with("/api/v3/tables"):
 			assert_true(app.my_tables_loading)
-	fake.forced_failure_suffix = "/v3/tables"
+	fake.forced_failure_suffix = "/api/v3/tables"
 	fake.forced_failure = ContractResult.failure(500, "internal_error", "temporarily down")
 	await app.refresh_my_tables()
 	fake.before_response = Callable()
@@ -234,13 +234,13 @@ func test_table_heading_host_marker_and_rename() -> void:
 	await wait_for(func() -> bool: return app.table.get("name") == "Friday Games", "rename")
 	assert_eq((ui.find_child("TableTitle", true, false) as Label).text, "Friday Games (A7F2)")
 	var invitation: ContractResult = fake.api(
-		"POST", "/v3/tables/tbl-1/invitations", fake.token_for("pt-alice")
+		"POST", "/api/v3/tables/tbl-1/invitations", fake.token_for("pt-alice")
 	)
 	(
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": str(invitation.data.token)},
 		)
@@ -268,7 +268,7 @@ func test_host_profile_composition_ui_creates_generic_request() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -277,7 +277,7 @@ func test_host_profile_composition_ui_creates_generic_request() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-carol"),
 			{"token": "invite-token-1"},
 		)
@@ -430,7 +430,7 @@ func test_manual_composition_ui_builds_fields_and_submits() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -484,7 +484,7 @@ func test_participant_request_ui_submit_visibility_and_no_profile_or_host_action
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -551,7 +551,7 @@ func test_host_visible_ui_and_host_actions() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -592,7 +592,7 @@ func test_unknown_field_type_and_visibility_render_safely() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -633,7 +633,7 @@ func test_closed_table_ui_returns_home_and_table_actions() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -670,7 +670,7 @@ func test_leave_failure_keeps_member_on_table_with_notice() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -732,7 +732,7 @@ func test_member_profiles_and_safe_fallbacks_in_requests() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-bob"),
 			{"token": "invite-token-1"},
 		)
@@ -741,7 +741,7 @@ func test_member_profiles_and_safe_fallbacks_in_requests() -> void:
 		fake
 		. api(
 			"POST",
-			"/v3/invitations/accept",
+			"/api/v3/invitations/accept",
 			fake.token_for("pt-carol"),
 			{"token": "invite-token-1"},
 		)

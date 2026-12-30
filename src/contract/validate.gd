@@ -1,7 +1,7 @@
 class_name ContractValidate
 extends RefCounted
 
-## Runtime validation of `/v3` responses. Unknown fields are ignored so future
+## Runtime validation of `/api/v3` responses. Unknown fields are ignored so future
 ## compatible contract releases can add fields safely.
 
 const TABLE_STATUSES: Array[String] = ["open", "closed"]

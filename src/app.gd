@@ -3,7 +3,7 @@ extends RefCounted
 
 # gdlint: disable = max-returns
 
-## Client state and user intentions for the Symposion `/v3` wire protocol.
+## Client state and user intentions for the Symposion `/api/v3` wire protocol.
 ## The app never computes permissions, outcomes or visibility: it renders the
 ## recipient-specific state returned by the authoritative server.
 

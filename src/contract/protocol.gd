@@ -1,9 +1,10 @@
 class_name ContractProtocol
 extends RefCounted
 
-## Constants and small helpers for the published `/v3` wire protocol.
+## Constants and small helpers for the published `/api/v3` wire protocol.
 
 const WIRE_VERSION := 3
+const WIRE_PATH := "/api/v3"
 const PINNED_CONTRACT_RELEASE := "3.0.0"
 const FIELD_TYPES: Array[String] = ["single_choice", "free_text"]
 const RESPONSE_VISIBILITIES: Array[String] = ["hidden_until_reveal", "host_visible"]
@@ -21,7 +22,7 @@ static func endpoint(server_url: String, path: String) -> String:
 	var base := server_url
 	while base.ends_with("/"):
 		base = base.left(-1)
-	return base + "/v3" + path
+	return base + WIRE_PATH + path
 
 
 static func parse_contract_version(raw: Variant) -> Dictionary:
