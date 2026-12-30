@@ -9,9 +9,7 @@ func test_telegram_adapter_is_separate_integration_channel() -> void:
 	var bridge: BrowserBridge = FakeBridge.new()
 	bridge.init_data = "init-alice"
 	var fake = FakeContract.new()
-	var adapter := TelegramIntegration.new(
-		bridge, fake, "https://server.test/", "/api/v1/auth/telegram"
-	)
+	var adapter := TelegramIntegration.new(bridge, fake, "https://server.test/")
 	adapter.activate()
 	assert_eq(bridge.activate_calls, 1)
 	assert_eq(adapter.init_data(), "init-alice")

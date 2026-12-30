@@ -2,7 +2,7 @@ extends RefCounted
 
 # gdlint: disable = max-returns
 
-## In-memory `/v3` contract server for client tests. It mirrors the published
+## In-memory `/api/v3` contract server for client tests. It mirrors the published
 ## protocol: host/member table roles, generic requests with explicit recipients
 ## and typed fields, response visibility filtering, distinct close/reveal/cancel
 ## lifecycle, idempotent retry, locked responses and no result calculation.
@@ -56,7 +56,7 @@ func request_json(
 	var path := _path_of(url)
 	if path.ends_with("/auth/telegram") and method == "POST":
 		return _auth_telegram(body)
-	if path == "/v3/protocol" and method == "GET":
+	if path == "/api/v3/protocol" and method == "GET":
 		return (
 			ContractResult
 			. success(
@@ -69,13 +69,13 @@ func request_json(
 				},
 			)
 		)
-	if not path.begins_with("/v3/"):
+	if not path.begins_with("/api/v3/"):
 		return _failure(404, "not_found", "No matching resource was found.")
 	var user_id := _user_from_token(token)
 	if user_id == "":
 		return _failure(401, "unauthenticated", "A valid bearer token is required.")
 
-	var route := _segments(path).slice(1)
+	var route := _segments(path).slice(2)
 	if method == "POST" and route == ["invitations", "accept"]:
 		return _accept_invitation(user_id, _body_dict(body))
 	if route.is_empty() or route[0] != "tables":

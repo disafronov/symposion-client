@@ -110,10 +110,19 @@ func test_config_build_invite_url() -> void:
 
 func test_protocol_endpoint_and_versions() -> void:
 	assert_eq(ContractProtocol.WIRE_VERSION, 3)
+	assert_eq(ContractProtocol.WIRE_PATH, "/api/v3")
 	assert_eq(ContractProtocol.PINNED_CONTRACT_RELEASE, "3.0.0")
 	assert_eq(
 		ContractProtocol.endpoint("https://server.test/", "/protocol"),
-		"https://server.test/v3/protocol",
+		"https://server.test/api/v3/protocol",
+	)
+	assert_eq(
+		ContractProtocol.endpoint("https://server.test", "/tables"),
+		"https://server.test/api/v3/tables",
+	)
+	assert_eq(
+		ContractProtocol.endpoint("https://server.test///", "/protocol"),
+		"https://server.test/api/v3/protocol",
 	)
 	assert_eq(ContractProtocol.parse_contract_version("3.0.0").get("major"), 3)
 	assert_eq(ContractProtocol.parse_contract_version("3.2.3-rc.1").get("patch"), 3)
