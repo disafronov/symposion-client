@@ -778,7 +778,7 @@ func _render_profile_composition() -> void:
 		)
 		var stored_choice := bool(_profile_host_choice.get(profile_id, false))
 		var state := HostProfileToolkit.host_participation_state(profile, stored_choice)
-		var host_toggle := CheckBox.new()
+		var host_toggle := _new_checkbox()
 		host_toggle.name = "ProfileHostParticipation_%s" % profile_id
 		host_toggle.text = "Participate as a recipient"
 		host_toggle.button_pressed = bool(state.checked)
@@ -792,7 +792,7 @@ func _render_profile_composition() -> void:
 		var ordinary_ids := _ordinary_member_ids()
 		var selection: Dictionary = _profile_recipient_selection.get(profile_id, {})
 		for member_id: String in ordinary_ids:
-			var recipient_toggle := CheckBox.new()
+			var recipient_toggle := _new_checkbox()
 			recipient_toggle.name = "ProfileRecipient_%s_%s" % [profile_id, member_id]
 			recipient_toggle.text = _profile_label(member_id, app.self_participant_id())
 			recipient_toggle.button_pressed = bool(selection.get(member_id, true))
@@ -878,14 +878,14 @@ func _render_manual_composition() -> void:
 	var ordinary_ids := _ordinary_member_ids()
 	var manual_selection: Dictionary = _manual_draft.get("recipient_selection", {})
 	for member_id: String in ordinary_ids:
-		var toggle := CheckBox.new()
+		var toggle := _new_checkbox()
 		toggle.name = "ManualRecipient_%s" % member_id
 		toggle.text = _profile_label(member_id, app.self_participant_id())
 		toggle.button_pressed = bool(manual_selection.get(member_id, true))
 		toggle.disabled = app.busy
 		toggle.custom_minimum_size = Vector2(0, 48)
 		card.add_child(toggle)
-	var host_toggle := CheckBox.new()
+	var host_toggle := _new_checkbox()
 	host_toggle.name = "ManualHostParticipation"
 	host_toggle.text = "Participate as a recipient"
 	host_toggle.button_pressed = bool(_manual_draft.get("host_participates", false))
@@ -1228,6 +1228,17 @@ func _add_button(
 	button.pressed.connect(callback)
 	card.add_child(button)
 	return button
+
+
+func _new_checkbox() -> CheckBox:
+	var checkbox := CheckBox.new()
+	checkbox.add_theme_color_override("font_color", COLOR_INK)
+	checkbox.add_theme_color_override("font_hover_color", COLOR_INK)
+	checkbox.add_theme_color_override("font_pressed_color", COLOR_INK)
+	checkbox.add_theme_color_override("font_hover_pressed_color", COLOR_INK)
+	checkbox.add_theme_color_override("font_focus_color", COLOR_INK)
+	checkbox.add_theme_color_override("font_disabled_color", COLOR_MUTED)
+	return checkbox
 
 
 func _style_button(button: Button, primary: bool) -> void:
