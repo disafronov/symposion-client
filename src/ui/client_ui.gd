@@ -507,6 +507,7 @@ func _render_request_fields(card: VBoxContainer, fields: Array) -> bool:
 				var label := _add_label(card, field_label, COLOR_MUTED, 13)
 				label.name = "FieldLabel_%s" % field_key
 				var options := OptionButton.new()
+				options.mouse_filter = Control.MOUSE_FILTER_PASS
 				options.name = "RequestField_%s" % field_key
 				options.custom_minimum_size = Vector2(0, 48)
 				options.add_theme_font_size_override("font_size", 16)
@@ -689,6 +690,7 @@ func _render_rename_control(card: VBoxContainer) -> void:
 func _render_invite_card() -> void:
 	var card := _add_card()
 	var toggle := Button.new()
+	toggle.mouse_filter = Control.MOUSE_FILTER_PASS
 	toggle.name = "InviteToggleButton"
 	toggle.text = "Invite [%s]" % ("-" if _invite_expanded else "+")
 	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -780,6 +782,7 @@ func _render_profile_composition() -> void:
 		var stored_choice := bool(_profile_host_choice.get(profile_id, false))
 		var state := HostProfileToolkit.host_participation_state(profile, stored_choice)
 		var host_toggle := CheckBox.new()
+		host_toggle.mouse_filter = Control.MOUSE_FILTER_PASS
 		host_toggle.name = "ProfileHostParticipation_%s" % profile_id
 		host_toggle.text = "Participate as a recipient"
 		host_toggle.button_pressed = bool(state.checked)
@@ -794,6 +797,7 @@ func _render_profile_composition() -> void:
 		var selection: Dictionary = _profile_recipient_selection.get(profile_id, {})
 		for member_id: String in ordinary_ids:
 			var recipient_toggle := CheckBox.new()
+			recipient_toggle.mouse_filter = Control.MOUSE_FILTER_PASS
 			recipient_toggle.name = "ProfileRecipient_%s_%s" % [profile_id, member_id]
 			recipient_toggle.text = _profile_label(member_id, app.self_participant_id())
 			recipient_toggle.button_pressed = bool(selection.get(member_id, true))
@@ -840,6 +844,7 @@ func _render_manual_composition() -> void:
 	card.add_child(content_input)
 
 	var visibility_select := OptionButton.new()
+	visibility_select.mouse_filter = Control.MOUSE_FILTER_PASS
 	visibility_select.name = "ManualVisibilitySelect"
 	visibility_select.custom_minimum_size = Vector2(0, 48)
 	visibility_select.add_theme_font_size_override("font_size", 16)
@@ -859,6 +864,7 @@ func _render_manual_composition() -> void:
 	add_buttons.add_theme_constant_override("separation", 8)
 	card.add_child(add_buttons)
 	var add_choice := Button.new()
+	add_choice.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_choice.name = "AddSingleChoiceFieldButton"
 	add_choice.text = "Add single choice"
 	add_choice.custom_minimum_size = Vector2(0, 48)
@@ -867,6 +873,7 @@ func _render_manual_composition() -> void:
 	add_choice.pressed.connect(_on_add_field_pressed.bind("single_choice"))
 	add_buttons.add_child(add_choice)
 	var add_text := Button.new()
+	add_text.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_text.name = "AddFreeTextFieldButton"
 	add_text.text = "Add free text"
 	add_text.custom_minimum_size = Vector2(0, 48)
@@ -880,6 +887,7 @@ func _render_manual_composition() -> void:
 	var manual_selection: Dictionary = _manual_draft.get("recipient_selection", {})
 	for member_id: String in ordinary_ids:
 		var toggle := CheckBox.new()
+		toggle.mouse_filter = Control.MOUSE_FILTER_PASS
 		toggle.name = "ManualRecipient_%s" % member_id
 		toggle.text = _profile_label(member_id, app.self_participant_id())
 		toggle.button_pressed = bool(manual_selection.get(member_id, true))
@@ -887,6 +895,7 @@ func _render_manual_composition() -> void:
 		toggle.custom_minimum_size = Vector2(0, 48)
 		card.add_child(toggle)
 	var host_toggle := CheckBox.new()
+	host_toggle.mouse_filter = Control.MOUSE_FILTER_PASS
 	host_toggle.name = "ManualHostParticipation"
 	host_toggle.text = "Participate as a recipient"
 	host_toggle.button_pressed = bool(_manual_draft.get("host_participates", false))
@@ -956,6 +965,7 @@ func _render_manual_field_editor(card: VBoxContainer, field_index: int, field: D
 			option_row.add_child(option_label_input)
 			if options.size() > 2:
 				var remove_option := Button.new()
+				remove_option.mouse_filter = Control.MOUSE_FILTER_PASS
 				remove_option.name = "RemoveOption_%d_%d" % [field_index, option_index]
 				remove_option.text = "Remove"
 				remove_option.custom_minimum_size = Vector2(0, 44)
@@ -1153,6 +1163,7 @@ func _profile_text(member: Dictionary, field: String) -> String:
 
 func _add_card() -> VBoxContainer:
 	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	var style := StyleBoxFlat.new()
 	style.bg_color = COLOR_CARD
 	style.border_color = COLOR_LINE
@@ -1190,6 +1201,7 @@ func _add_notice(
 	parent: Node, text: String, danger: bool = true, warn: bool = false, node_name: String = ""
 ) -> void:
 	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	if node_name != "":
 		panel.name = node_name
 	var style := StyleBoxFlat.new()
@@ -1219,6 +1231,7 @@ func _add_button(
 	node_name: String
 ) -> Button:
 	var button := Button.new()
+	button.mouse_filter = Control.MOUSE_FILTER_PASS
 	button.name = node_name
 	button.text = text
 	button.disabled = disabled
