@@ -183,6 +183,7 @@ func _build_shell() -> void:
 	topbar.add_child(_who_label)
 
 	_scroll = ScrollContainer.new()
+	_scroll.scroll_deadzone = 12
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
