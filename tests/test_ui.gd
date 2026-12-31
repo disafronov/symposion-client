@@ -785,3 +785,39 @@ func test_invite_section_toggles_and_persists_expanded_state_on_refresh() -> voi
 	await app.open_table("tbl-1")
 	assert_eq(_button(ui, "InviteToggleButton").text, "Invite [+]")
 	assert_null(ui.find_child("InviteLinkInput", true, false))
+
+
+func test_scrollbar_aligns_with_viewport_edge_and_preserves_content_padding() -> void:
+	var env := _ui_env()
+	var app: SymposionApp = env.app
+	var ui: ClientUI = env.ui
+	tree.root.add_child(ui)
+	await app.start()
+	await tree.process_frame
+	await tree.process_frame
+	var content := ui.find_child("Content", true, false) as VBoxContainer
+	assert_not_null(content)
+	var scroll := ui.find_child("ContentScroll", true, false) as ScrollContainer
+	assert_not_null(scroll)
+	var topbar := ui.find_child("Topbar", true, false) as Control
+	assert_not_null(topbar)
+	var footer := ui.find_child("ResetSessionButton", true, false) as Control
+	assert_not_null(footer)
+	var filler := Control.new()
+	filler.custom_minimum_size = Vector2(0, ui.size.y * 2.0)
+	content.add_child(filler)
+	await tree.process_frame
+	await tree.process_frame
+	var scrollbar := scroll.get_v_scroll_bar()
+	assert_true(scrollbar.visible)
+	assert_eq(scroll.position.x, 0.0)
+	assert_eq(scroll.size.x, ui.size.x)
+	assert_eq(scrollbar.get_global_rect().end.x, ui.size.x)
+	var first_card := content.get_child(0) as Control
+	assert_not_null(first_card)
+	assert_eq(first_card.get_global_rect().position.x, 16.0)
+	assert_eq(first_card.get_global_rect().end.x, ui.size.x - 16.0 - scrollbar.size.x)
+	assert_eq(topbar.get_global_rect().position.x, 16.0)
+	assert_eq(topbar.get_global_rect().end.x, ui.size.x - 16.0)
+	assert_eq(footer.get_global_rect().position.x, 16.0)
+	assert_eq(footer.get_global_rect().end.x, ui.size.x - 16.0)

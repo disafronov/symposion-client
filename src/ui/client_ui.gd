@@ -18,6 +18,9 @@ const COLOR_WARN_BG := Color("#fffbeb")
 const COLOR_WARN_INK := Color("#92400e")
 const COLOR_BADGE_BG := Color("#e5e7eb")
 const COLOR_BADGE_ACCENT := Color("#eff6ff")
+const PAGE_MARGIN_HORIZONTAL := 16
+const PAGE_MARGIN_TOP := 12
+const PAGE_MARGIN_BOTTOM := 16
 
 var app: SymposionApp
 var qr_provider: QrProvider
@@ -146,21 +149,27 @@ func _build_shell() -> void:
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(background)
 
+	# Keep the scroll viewport full-width so its vertical scrollbar reaches the
+	# right edge of the available app viewport. Fixed chrome and scroll content
+	# keep their horizontal page padding through separate margin containers.
 	var margins := MarginContainer.new()
+	margins.name = "RootMargins"
 	margins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margins.add_theme_constant_override("margin_left", 16)
-	margins.add_theme_constant_override("margin_right", 16)
-	margins.add_theme_constant_override("margin_top", 12)
-	margins.add_theme_constant_override("margin_bottom", 16)
+	margins.add_theme_constant_override("margin_top", PAGE_MARGIN_TOP)
+	margins.add_theme_constant_override("margin_bottom", PAGE_MARGIN_BOTTOM)
 	add_child(margins)
 
 	var layout := VBoxContainer.new()
+	layout.name = "ShellLayout"
 	layout.add_theme_constant_override("separation", 12)
 	margins.add_child(layout)
 
+	var header_margins := _horizontal_margins("HeaderMargins")
+	layout.add_child(header_margins)
 	var topbar := HBoxContainer.new()
+	topbar.name = "Topbar"
 	topbar.add_theme_constant_override("separation", 8)
-	layout.add_child(topbar)
+	header_margins.add_child(topbar)
 
 	_topbar_home = Button.new()
 	_topbar_home.text = "Symposion"
@@ -183,18 +192,25 @@ func _build_shell() -> void:
 	topbar.add_child(_who_label)
 
 	_scroll = ScrollContainer.new()
+	_scroll.name = "ContentScroll"
 	_scroll.scroll_deadzone = 12
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	layout.add_child(_scroll)
 
+	var content_margins := _horizontal_margins("ContentMargins")
+	content_margins.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(content_margins)
+
 	_content = VBoxContainer.new()
 	_content.name = "Content"
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content.add_theme_constant_override("separation", 12)
-	_scroll.add_child(_content)
+	content_margins.add_child(_content)
 
+	var footer_margins := _horizontal_margins("FooterMargins")
+	layout.add_child(footer_margins)
 	_session_button = Button.new()
 	_session_button.name = "ResetSessionButton"
 	_session_button.text = "Reset session"
@@ -206,7 +222,16 @@ func _build_shell() -> void:
 	_session_button.add_theme_color_override("font_hover_color", COLOR_INK)
 	_session_button.add_theme_color_override("font_pressed_color", COLOR_INK)
 	_session_button.pressed.connect(_on_reset_session_pressed)
-	layout.add_child(_session_button)
+	footer_margins.add_child(_session_button)
+
+
+## Creates a margin container that applies the shared horizontal page padding.
+func _horizontal_margins(node_name: String) -> MarginContainer:
+	var margins := MarginContainer.new()
+	margins.name = node_name
+	margins.add_theme_constant_override("margin_left", PAGE_MARGIN_HORIZONTAL)
+	margins.add_theme_constant_override("margin_right", PAGE_MARGIN_HORIZONTAL)
+	return margins
 
 
 func _who_text() -> String:
