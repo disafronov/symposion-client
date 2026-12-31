@@ -95,6 +95,9 @@ Routes: `/` (home table list and create table), `/join/<public_id>/<token>`
   browser and Telegram flows.
 - `Reset session` is visually secondary at the bottom of the screen and remains
   available on normal and error screens.
+- The scroll viewport spans the available app viewport width, so the vertical
+  scrollbar aligns with its right edge; cards and fixed header/footer chrome
+  retain their horizontal padding independently of the scrollbar.
 
 ## Protocol behavior
 
@@ -417,8 +420,9 @@ eval path), cache-revalidation headers and no-store runtime configuration.
   hidden and host-visible response rendering without outcomes, safe unknown
   field type/visibility rendering, closed table return and table-closed notice,
   invite section toggle persistence, invite link/QR with web fallback and
-  Telegram deep-link targets, member profile rendering with fallbacks, and
-  auth/fatal/join-error screens.
+  Telegram deep-link targets, member profile rendering with fallbacks,
+  scrollbar alignment with the viewport edge and preserved content/chrome
+  padding, and auth/fatal/join-error screens.
 
 Docker Engine is not required for `make test`; the export can be checked
 locally with `make build check-export`, while image publication is left to the
