@@ -9,21 +9,21 @@ WORKDIR /src
 COPY project.godot export_presets.cfg ./
 COPY src ./src
 COPY profiles ./profiles
-RUN mkdir -p dist \
+RUN mkdir -p /srv \
     && godot --headless --path . --editor --import \
-    && godot --headless --path . --export-release "Web" dist/index.html \
-    && test -s dist/index.html \
-    && test -s dist/index.js \
-    && test -s dist/index.wasm \
-    && test -s dist/index.pck
+    && godot --headless --path . --export-release "Web" /srv/index.html \
+    && test -s /srv/index.html \
+    && test -s /srv/index.js \
+    && test -s /srv/index.wasm \
+    && test -s /srv/index.pck
 
-COPY web/symposion.js web/vendor/qrcode.js ./dist/
+COPY web/symposion.js web/vendor/qrcode.js /srv/
 COPY web/recovery.html /tmp/recovery.html
 
 # Precompress large Web export assets; retain originals for clients without gzip.
 RUN <<'PACKAGE'
 set -eu
-cd dist
+cd /srv
 sed -i 's|src="/qrcode.js"|src="qrcode.js"|g; s|src="/symposion.js"|src="symposion.js"|g' index.html
 # Insert recovery before any external scripts; retain Godot's native download retries.
 grep -q '<head>' index.html
@@ -72,9 +72,12 @@ ENV SYMPOSION_SERVER_URL="" \
     NGINX_ENVSUBST_OUTPUT_DIR=/tmp \
     NGINX_ENVSUBST_FILTER="^SYMPOSION_(SERVER_URL|TELEGRAM_APP_URL)$"
 
+USER root
+RUN find /usr/share/nginx/html -mindepth 1 -delete
+
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY docker/config.js.template /etc/nginx/templates/config.js.template
-COPY --from=build /src/dist /usr/share/nginx/html
+COPY --from=build /srv/ /usr/share/nginx/html/
 
 USER 101
 EXPOSE 8080
