@@ -27,7 +27,6 @@ while :; do
     fi
     sleep 1
 done
-curl -fsS "$url/healthz"
 curl -fsS -D "$tmp/headers" "$url/" -o "$tmp/loader"
 grep -qi '^Cache-Control: no-store' "$tmp/headers"
 asset=$(grep -oE '/assets/[0-9a-f]{64}/index\.html' "$tmp/loader")
